@@ -1,3 +1,4 @@
+const { PassThrough, Readable } = require('node:stream');
 const CryptoJS = require('crypto-js');
 
 const SAAVN_DES_KEY = '38346591';
@@ -75,7 +76,36 @@ async function resolveSaavnStream(title, author) {
   }
 }
 
+/**
+ * Streams a JioSaavn MP4 URL through a 4MB RAM buffer to avoid FFmpeg HTTP stalls.
+ */
+async function openSaavnBufferedStream(url) {
+  const controller = new AbortController();
+  const res = await fetch(url, { signal: controller.signal });
+  if (!res.ok || !res.body) {
+    throw new Error(`JioSaavn stream HTTP ${res.status}`);
+  }
+
+  const bufferStream = new PassThrough({ highWaterMark: 4 * 1024 * 1024 });
+  const sourceStream = Readable.fromWeb(res.body);
+
+  sourceStream.on('error', (err) => {
+    if (err.name !== 'AbortError') {
+      bufferStream.destroy(err);
+    }
+  });
+
+  bufferStream.on('close', () => {
+    controller.abort();
+    sourceStream.destroy();
+  });
+
+  sourceStream.pipe(bufferStream);
+  return bufferStream;
+}
+
 module.exports = {
   resolveSaavnStream,
+  openSaavnBufferedStream,
   cleanTrackSearchQuery,
 };

@@ -13,7 +13,7 @@ const {
   COLORS,
 } = require('../utils/embeds');
 const { createPlayerControls } = require('../utils/controls');
-const { resolveSaavnStream, cleanTrackSearchQuery } = require('../utils/saavnStream');
+const { resolveSaavnStream, openSaavnBufferedStream, cleanTrackSearchQuery } = require('../utils/saavnStream');
 
 const DEFAULT_VOLUME = Math.min(
   150,
@@ -28,11 +28,17 @@ function getQueueNodeOptions(channel) {
     },
     volume: DEFAULT_VOLUME,
     selfDeaf: false,
+    disableEqualizer: true,
+    disableBiquad: true,
+    disableCompressor: true,
+    disableResampler: true,
+    disableReverb: true,
+    disableSeeker: true,
     leaveOnEmpty: true,
     leaveOnEmptyCooldown: 60_000,
     leaveOnEnd: true,
     leaveOnEndCooldown: 120_000,
-    bufferingTimeout: 15_000,
+    bufferingTimeout: 20_000,
   };
 }
 
@@ -56,6 +62,7 @@ async function initPlayer(client) {
     skipFFmpeg: false,
     connectionTimeout: 15_000,
     probeTimeout: 5_000,
+    lagMonitor: 60_000,
   });
 
   player.on('error', (err) => {
@@ -74,11 +81,25 @@ async function initPlayer(client) {
     }
   });
 
-  await player.extractors.register(YoutubeExtractor, {});
+  // Only try lightweight VISIONOS client for YouTube so blocked cloud IPs fail in ~100ms
+  // without spawning heavy background BotGuard/JSDOM worker threads that starve audio CPU.
+  await player.extractors.register(YoutubeExtractor, {
+    downloads: {
+      trialOrder: ['adaptive'],
+      adaptiveStream: {
+        customClientOrder: [
+          {
+            client: 'VISIONOS',
+            requirePoToken: false,
+            requireDecipher: false,
+          },
+        ],
+      },
+    },
+  });
   await player.extractors.loadMulti(DefaultExtractors);
 
-  // Wrap YoutubeExtractor stream extraction with a fast 6s timeout + JioSaavn/SoundCloud fallback
-  // so YouTube 403 blocks on cloud IPs never cause silent 1-second track skips.
+  // Wrap YoutubeExtractor stream extraction with a fast 5s timeout + buffered JioSaavn/SoundCloud fallback.
   const ytExtractor = player.extractors.store.get(YoutubeExtractor.identifier);
   const scExtractor = player.extractors.store.get(SoundCloudExtractor.identifier);
   if (ytExtractor && typeof ytExtractor._stream === 'function') {
@@ -88,7 +109,7 @@ async function initPlayer(client) {
         const ytStream = await Promise.race([
           originalStream(info),
           new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('YouTube stream extraction timed out (6s)')), 6_000)
+            setTimeout(() => reject(new Error('YouTube stream extraction timed out (5s)')), 5_000)
           ),
         ]);
         if (ytStream) return ytStream;
@@ -98,8 +119,8 @@ async function initPlayer(client) {
 
       const saavn = await resolveSaavnStream(info.title, info.author);
       if (saavn?.url) {
-        console.log(`[StreamFallback] JioSaavn 320kbps matched "${saavn.title}" (${saavn.durationSec}s)`);
-        return saavn.url;
+        console.log(`[StreamFallback] JioSaavn 320kbps buffered "${saavn.title}" (${saavn.durationSec}s)`);
+        return await openSaavnBufferedStream(saavn.url);
       }
 
       if (scExtractor) {
