@@ -24,7 +24,7 @@ function getQueueNodeOptions(channel) {
     },
     volume: 100,
     disableVolume: true,
-    selfDeaf: false,
+    selfDeaf: true,
     disableEqualizer: true,
     disableBiquad: true,
     disableCompressor: true,
