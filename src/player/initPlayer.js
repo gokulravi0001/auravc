@@ -1,0 +1,123 @@
+const ffmpegPath = require('ffmpeg-static');
+if (ffmpegPath && !process.env.FFMPEG_PATH) {
+  process.env.FFMPEG_PATH = ffmpegPath;
+}
+
+const { Player } = require('discord-player');
+const { DefaultExtractors } = require('@discord-player/extractor');
+const { YoutubeExtractor } = require('discord-player-youtubei');
+const {
+  createNowPlayingEmbed,
+  createInfoEmbed,
+  createErrorEmbed,
+  COLORS,
+} = require('../utils/embeds');
+const { createPlayerControls } = require('../utils/controls');
+
+/**
+ * Deletes the previous Now Playing message for a guild queue if it exists.
+ */
+async function cleanupNowPlayingMessage(queue) {
+  const prevMsg = queue.metadata?.nowPlayingMessage;
+  if (!prevMsg) return;
+
+  queue.metadata.nowPlayingMessage = null;
+  await prevMsg.delete().catch(() => {});
+}
+
+/**
+ * Initializes the discord-player instance, registers extractors for
+ * YouTube, Spotify, SoundCloud, Apple Music, Vimeo, attachments, and direct URLs.
+ */
+async function initPlayer(client) {
+  const player = new Player(client, {
+    skipFFmpeg: false,
+  });
+
+  await player.extractors.register(YoutubeExtractor, {});
+  await player.extractors.loadMulti(DefaultExtractors);
+
+  player.events.on('playerStart', async (queue, track) => {
+    await cleanupNowPlayingMessage(queue);
+
+    const channel = queue.metadata?.channel;
+    if (!channel) return;
+
+    try {
+      const msg = await channel.send({
+        embeds: [createNowPlayingEmbed(queue, track)],
+        components: createPlayerControls(queue),
+      });
+      queue.metadata.nowPlayingMessage = msg;
+    } catch (err) {
+      console.error('[PlayerStart Send Error]', err.message);
+    }
+  });
+
+  player.events.on('emptyQueue', async (queue) => {
+    await cleanupNowPlayingMessage(queue);
+    const channel = queue.metadata?.channel;
+    if (!channel) return;
+
+    await channel
+      .send({
+        embeds: [
+          createInfoEmbed(
+            '✅ Queue Finished',
+            'All tracks have been played. Use `/play` anytime to queue more music!',
+            COLORS.PRIMARY
+          ),
+        ],
+      })
+      .catch(() => {});
+  });
+
+  player.events.on('disconnect', async (queue) => {
+    await cleanupNowPlayingMessage(queue);
+  });
+
+  player.events.on('emptyChannel', async (queue) => {
+    await cleanupNowPlayingMessage(queue);
+    const channel = queue.metadata?.channel;
+    if (!channel) return;
+
+    await channel
+      .send({
+        embeds: [
+          createInfoEmbed(
+            '👋 Left Voice Channel',
+            'Everyone left the voice channel, so I disconnected to save resources.',
+            COLORS.INFO
+          ),
+        ],
+      })
+      .catch(() => {});
+  });
+
+  player.events.on('playerError', (queue, error) => {
+    console.error(`[PlayerError] ${error.message}`);
+    const channel = queue.metadata?.channel;
+    if (!channel) return;
+
+    channel
+      .send({
+        embeds: [
+          createErrorEmbed(
+            `Skipped a track because it failed to stream:\n\`${error.message.slice(0, 180)}\``
+          ),
+        ],
+      })
+      .catch(() => {});
+  });
+
+  player.events.on('error', (queue, error) => {
+    console.error(`[QueueError] ${error.message}`);
+  });
+
+  return player;
+}
+
+module.exports = {
+  initPlayer,
+  cleanupNowPlayingMessage,
+};
