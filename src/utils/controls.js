@@ -11,7 +11,7 @@ const CONTROL_IDS = {
   VOL_UP: 'music_vol_up',
   SHUFFLE: 'music_shuffle',
   QUEUE: 'music_queue',
-  REFRESH: 'music_refresh',
+  COMMANDS: 'music_commands',
 };
 
 function createPlayerControls(queue) {
@@ -19,32 +19,28 @@ function createPlayerControls(queue) {
   const hasHistory = queue.history.previousTrack !== null;
   const loopActive = queue.repeatMode !== QueueRepeatMode.OFF;
 
+  // Compact icon-only rows stay aligned cleanly on both desktop and mobile
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(CONTROL_IDS.PREV)
       .setEmoji('⏮️')
-      .setLabel('Prev')
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(!hasHistory),
     new ButtonBuilder()
       .setCustomId(CONTROL_IDS.PAUSE_RESUME)
       .setEmoji(isPaused ? '▶️' : '⏸️')
-      .setLabel(isPaused ? 'Resume' : 'Pause')
       .setStyle(isPaused ? ButtonStyle.Success : ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId(CONTROL_IDS.SKIP)
       .setEmoji('⏭️')
-      .setLabel('Skip')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId(CONTROL_IDS.LOOP)
       .setEmoji('🔁')
-      .setLabel('Loop')
       .setStyle(loopActive ? ButtonStyle.Success : ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId(CONTROL_IDS.STOP)
       .setEmoji('⏹️')
-      .setLabel('Stop')
       .setStyle(ButtonStyle.Danger)
   );
 
@@ -52,28 +48,23 @@ function createPlayerControls(queue) {
     new ButtonBuilder()
       .setCustomId(CONTROL_IDS.VOL_DOWN)
       .setEmoji('🔉')
-      .setLabel('-10%')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId(CONTROL_IDS.VOL_UP)
       .setEmoji('🔊')
-      .setLabel('+10%')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId(CONTROL_IDS.SHUFFLE)
       .setEmoji('🔀')
-      .setLabel('Shuffle')
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(queue.tracks.size < 2),
     new ButtonBuilder()
       .setCustomId(CONTROL_IDS.QUEUE)
       .setEmoji('📜')
-      .setLabel('Queue')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
-      .setCustomId(CONTROL_IDS.REFRESH)
-      .setEmoji('🔄')
-      .setLabel('Refresh')
+      .setCustomId(CONTROL_IDS.COMMANDS)
+      .setEmoji('❔')
       .setStyle(ButtonStyle.Secondary)
   );
 

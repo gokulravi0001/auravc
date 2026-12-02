@@ -1,7 +1,8 @@
-const { SlashCommandBuilder, MessageFlags, EmbedBuilder } = require('discord.js');
+const { SlashCommandBuilder, MessageFlags } = require('discord.js');
 const {
   createNowPlayingEmbed,
   createQueueEmbed,
+  createCommandsEmbed,
   createInfoEmbed,
   createErrorEmbed,
   COLORS,
@@ -168,56 +169,7 @@ const helpCommand = {
     .setName('help')
     .setDescription('Show all Aura VC music commands and supported links'),
   async execute(interaction) {
-    const embed = new EmbedBuilder()
-      .setColor(COLORS.PRIMARY)
-      .setTitle('🎧 Aura VC — Music Guide')
-      .setDescription(
-        'Play music from **YouTube, Spotify, SoundCloud, Apple Music, Vimeo, direct audio links**, or just type a song name!'
-      )
-      .addFields(
-        {
-          name: '▶️ Playback & VC',
-          value: [
-            '`/connect` • `/disconnect` — Join or leave your voice channel',
-            '`/play <link or search>` — Play or queue a song/playlist',
-            '`/pause` — Pause or resume',
-            '`/skip [to]` — Skip current song or jump to a position',
-            '`/previous` — Play the previous song',
-            '`/stop` — Stop music and leave VC',
-          ].join('\n'),
-        },
-        {
-          name: '📜 Queue & Discovery',
-          value: [
-            '`/nowplaying` — Show interactive player card with buttons',
-            '`/queue [page]` — View upcoming songs',
-            '`/shuffle` — Shuffle the queue',
-            '`/remove <number>` — Remove a song from queue',
-            '`/clear` — Clear upcoming songs',
-          ].join('\n'),
-        },
-        {
-          name: '🎛️ Audio & Controls',
-          value: [
-            '`/volume <1-150>` — Adjust volume',
-            '`/loop <off|track|queue|autoplay>` — Set repeat mode',
-            '`/seek <time>` — Jump to timestamp (e.g. `1:30`)',
-            '`/filter <preset>` — Bass Boost, Nightcore, Vaporwave, 8D, Karaoke',
-          ].join('\n'),
-        },
-        {
-          name: '🎙️ Join-to-Create VC',
-          value: [
-            '`/jtc set` — Set or auto-create a Join-to-Create voice channel',
-            '`/jtc status` — View current Join-to-Create settings',
-            '`/jtc disable` — Disable Join-to-Create',
-          ].join('\n'),
-        }
-      )
-      .setFooter({ text: 'Tip: Use the buttons under Now Playing for instant 1-click control!' })
-      .setTimestamp();
-
-    return interaction.reply({ embeds: [embed] });
+    return interaction.reply({ embeds: [createCommandsEmbed()] });
   },
 };
 

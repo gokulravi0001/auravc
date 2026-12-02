@@ -4,8 +4,8 @@ const { CONTROL_IDS, createPlayerControls, createQueuePaginationRow } = require(
 const {
   createNowPlayingEmbed,
   createQueueEmbed,
+  createCommandsEmbed,
   createInfoEmbed,
-  getRepeatLabel,
   COLORS,
 } = require('../utils/embeds');
 const { ensureActiveQueue } = require('../utils/voiceChecks');
@@ -46,7 +46,14 @@ async function handleMusicButton(interaction) {
     });
   }
 
-  // Queue peek button can be clicked by anyone in the server
+  // Queue & Commands peek buttons can be clicked by anyone in the server
+  if (customId === CONTROL_IDS.COMMANDS) {
+    return interaction.reply({
+      embeds: [createCommandsEmbed()],
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
   if (customId === CONTROL_IDS.QUEUE) {
     const queue = await ensureActiveQueue(interaction, { requireSameVC: false });
     if (!queue) return;
@@ -144,14 +151,6 @@ async function handleMusicButton(interaction) {
 
     case CONTROL_IDS.SHUFFLE: {
       queue.tracks.shuffle();
-      await interaction.update({
-        embeds: [createNowPlayingEmbed(queue, queue.currentTrack)],
-        components: createPlayerControls(queue),
-      });
-      return;
-    }
-
-    case CONTROL_IDS.REFRESH: {
       await interaction.update({
         embeds: [createNowPlayingEmbed(queue, queue.currentTrack)],
         components: createPlayerControls(queue),

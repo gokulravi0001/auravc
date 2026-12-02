@@ -37,10 +37,12 @@ function getRepeatLabel(mode) {
   }
 }
 
-function buildProgressBar(queue, size = 14) {
+function buildProgressBar(queue, size = 10) {
   const timestamp = queue.node.getTimestamp();
   if (!timestamp || timestamp.total.value === 0) {
-    return queue.currentTrack?.raw?.live ? '`🔴 LIVE`' : `\`0:00\` 🔘${'▬'.repeat(size - 1)} \`Playing\``;
+    return queue.currentTrack?.raw?.live
+      ? '`🔴 LIVE`'
+      : `\`0:00\` ●${'─'.repeat(size - 1)} \`Playing\``;
   }
 
   const current = timestamp.current.value;
@@ -50,7 +52,7 @@ function buildProgressBar(queue, size = 14) {
 
   let bar = '';
   for (let i = 0; i < size; i++) {
-    bar += i === index ? '🔘' : '▬';
+    bar += i === index ? '●' : '─';
   }
 
   return `\`${timestamp.current.label}\` ${bar} \`${timestamp.total.label}\``;
@@ -62,45 +64,35 @@ function truncate(text, max = 60) {
 }
 
 /**
- * Builds the main interactive Now Playing embed.
+ * Builds the minimal FlaviBot-inspired Now Playing embed.
  */
 function createNowPlayingEmbed(queue, track) {
   const isPaused = queue.node.isPaused();
   const nextTrack = queue.tracks.at(0);
   const progress = buildProgressBar(queue);
   const upNextText = nextTrack
-    ? `[${truncate(nextTrack.title, 36)}](${nextTrack.url}) (\`${nextTrack.duration}\`)`
-    : '_Queue empty_';
+    ? `[${truncate(nextTrack.title, 30)}](${nextTrack.url})`
+    : '_None_';
 
   const embed = new EmbedBuilder()
-    .setColor(isPaused ? COLORS.PAUSED : COLORS.PLAYING)
+    .setColor(isPaused ? COLORS.PAUSED : COLORS.PRIMARY)
     .setAuthor({
-      name: `${isPaused ? '⏸️ Paused' : '🎶 Now Playing'} • ${getSourceBadge(track)}`,
+      name: isPaused ? 'Paused' : 'Now Playing',
     })
-    .setTitle(truncate(track.title, 80))
+    .setTitle(truncate(track.title, 70))
     .setURL(track.url || null)
     .setDescription(
       [
-        `by **${truncate(track.author || 'Unknown Artist', 45)}** • 🙋 ${track.requestedBy || 'Autoplay'}`,
+        `${truncate(track.author || 'Unknown Artist', 40)} • ${track.requestedBy || 'Autoplay'}`,
         '',
         progress,
         '',
-        `🔊 **${queue.node.volume}%**  •  🔁 **${getRepeatLabel(queue.repeatMode)}**  •  ⏭️ ${upNextText}`,
+        `🔊 \`${queue.node.volume}%\`  •  ${getRepeatLabel(queue.repeatMode)}  •  ⏭️ ${upNextText}`,
       ].join('\n')
     )
-    .addFields({
-      name: '🎛️ Music Commands',
-      value: [
-        '**VC & Play:** `/connect` `/disconnect` `/play` `/pause` `/skip` `/previous` `/stop` `/seek`',
-        '**Queue:** `/nowplaying` `/queue` `/shuffle` `/remove` `/clear` `/help`',
-        '**Audio:** `/volume` `/loop` `/filter`',
-      ].join('\n'),
-      inline: false,
-    })
     .setFooter({
-      text: `${queue.tracks.size} upcoming • Use buttons below or slash commands`,
-    })
-    .setTimestamp();
+      text: `${getSourceBadge(track)} • ${queue.tracks.size} in queue • Tap ❔ for commands`,
+    });
 
   if (track.thumbnail) {
     embed.setThumbnail(track.thumbnail);
@@ -110,49 +102,65 @@ function createNowPlayingEmbed(queue, track) {
 }
 
 /**
- * Builds an embed when a single track or playlist is added to the queue.
+ * Builds a minimal embed when a single track or playlist is added to the queue.
  */
 function createQueuedEmbed({ track, playlist, queue, position }) {
   if (playlist) {
     const embed = new EmbedBuilder()
       .setColor(COLORS.ADDED)
-      .setAuthor({ name: `📑 Playlist Added • ${getSourceBadge(track)}` })
-      .setTitle(truncate(playlist.title, 80))
-      .setURL(playlist.url || null)
-      .setDescription(`Added **${playlist.tracks.length} tracks** to the queue.`)
-      .addFields(
-        { name: '🙋 Requested By', value: `${track.requestedBy || 'Unknown'}`, inline: true },
-        { name: '📋 Queue Size', value: `${queue.tracks.size} upcoming`, inline: true }
-      )
-      .setTimestamp();
-
+      .setDescription(
+        `📑 Queued **${playlist.tracks.length} tracks** from [${truncate(playlist.title, 55)}](${playlist.url || track.url}) • ${track.requestedBy || 'Unknown'}`
+      );
     if (playlist.thumbnail || track.thumbnail) {
       embed.setThumbnail(playlist.thumbnail || track.thumbnail);
     }
     return embed;
   }
 
+  const posText = position === 0 ? 'Playing now' : `#${position} in queue`;
   const embed = new EmbedBuilder()
     .setColor(COLORS.ADDED)
-    .setAuthor({ name: `✅ Added to Queue • ${getSourceBadge(track)}` })
-    .setTitle(truncate(track.title, 80))
-    .setURL(track.url || null)
-    .addFields(
-      { name: '🎤 Artist', value: truncate(track.author, 40), inline: true },
-      { name: '⏱️ Duration', value: `\`${track.duration || 'Live'}\``, inline: true },
-      {
-        name: '📍 Position',
-        value: position === 0 ? 'Playing Now' : `#${position} in queue`,
-        inline: true,
-      }
-    )
-    .setTimestamp();
-
-  if (track.thumbnail) {
-    embed.setThumbnail(track.thumbnail);
-  }
+    .setDescription(
+      `✅ Queued [${truncate(track.title, 55)}](${track.url}) \`${track.duration || 'Live'}\` • **${posText}**`
+    );
 
   return embed;
+}
+
+/**
+ * Builds a clean embed listing all music & VC commands.
+ */
+function createCommandsEmbed() {
+  return new EmbedBuilder()
+    .setColor(COLORS.PRIMARY)
+    .setTitle('🎛️ Aura VC — Commands')
+    .setDescription(
+      'Play from **YouTube, Spotify, SoundCloud, Apple Music, direct links**, or just paste a link in **VC chat**!'
+    )
+    .addFields(
+      {
+        name: '▶️ Playback & VC',
+        value: [
+          '`/connect` • `/disconnect` — Join or leave VC',
+          '`/play <link or search>` — Play or queue music',
+          '`/pause` • `/skip [to]` • `/previous` • `/stop`',
+          '`/seek <time>` — Jump to timestamp (e.g. `1:30`)',
+        ].join('\n'),
+      },
+      {
+        name: '📜 Queue & Audio',
+        value: [
+          '`/nowplaying` • `/queue [page]` • `/shuffle`',
+          '`/remove <number>` • `/clear`',
+          '`/volume <1-150>` • `/loop <mode>` • `/filter <preset>`',
+        ].join('\n'),
+      },
+      {
+        name: '🎙️ Join-to-Create VC',
+        value: '`/jtc set` • `/jtc status` • `/jtc disable`',
+      }
+    )
+    .setFooter({ text: 'Use the icon buttons under Now Playing for instant control' });
 }
 
 /**
@@ -226,6 +234,7 @@ module.exports = {
   createNowPlayingEmbed,
   createQueuedEmbed,
   createQueueEmbed,
+  createCommandsEmbed,
   createInfoEmbed,
   createErrorEmbed,
 };
