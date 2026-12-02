@@ -1,5 +1,13 @@
 require('dotenv').config();
 
+// Raise HTTP header size limit for undici fetch (needed by YouTube Innertube responses)
+const undici = require('undici');
+undici.setGlobalDispatcher(new undici.Agent({ maxHeaderSize: 131072 }));
+globalThis.fetch = undici.fetch;
+globalThis.Request = undici.Request;
+globalThis.Response = undici.Response;
+globalThis.Headers = undici.Headers;
+
 const http = require('node:http');
 const {
   Client,

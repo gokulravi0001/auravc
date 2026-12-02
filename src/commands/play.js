@@ -26,19 +26,20 @@ const playCommand = {
     try {
       const player = useMainPlayer();
       const results = await player.search(query, {
-        searchEngine: QueryType.YOUTUBE_SEARCH,
+        searchEngine: QueryType.AUTO,
       });
 
-      const choices = results.tracks.slice(0, 6).map((t) => {
+      const choices = results.tracks.slice(0, 8).map((t) => {
         const label = `${t.title} — ${t.author} (${t.duration})`;
         return {
           name: label.length > 100 ? `${label.slice(0, 97)}...` : label,
-          value: t.url,
+          value: t.url.length <= 100 ? t.url : t.title.slice(0, 100),
         };
       });
 
       await interaction.respond(choices);
-    } catch {
+    } catch (err) {
+      console.error('[Play Autocomplete Error]', err.message);
       await interaction.respond([]).catch(() => {});
     }
   },
