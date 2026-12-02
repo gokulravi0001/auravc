@@ -103,8 +103,12 @@ async function initPlayer(client) {
   const spExtractor = player.extractors.store.get(SpotifyExtractor.identifier);
   if (spExtractor) {
     spExtractor._stream = async (_url, info) => {
+      if (info.metadata?.saavnStreamUrl) {
+        return await openSaavnBufferedStream(info.metadata.saavnStreamUrl);
+      }
       const saavn = await resolveSaavnStream(info.title, info.author);
       if (saavn?.url) {
+        info.metadata = { ...(info.metadata || {}), saavnStreamUrl: saavn.url };
         console.log(`[Spotify->Studio] "${info.title}" -> "${saavn.title}" (${saavn.durationSec}s)`);
         return await openSaavnBufferedStream(saavn.url);
       }
@@ -133,6 +137,9 @@ async function initPlayer(client) {
   if (ytExtractor && typeof ytExtractor._stream === 'function') {
     const originalStream = ytExtractor._stream.bind(ytExtractor);
     ytExtractor._stream = async (info) => {
+      if (info.metadata?.saavnStreamUrl) {
+        return await openSaavnBufferedStream(info.metadata.saavnStreamUrl);
+      }
       try {
         const ytStream = await Promise.race([
           originalStream(info),

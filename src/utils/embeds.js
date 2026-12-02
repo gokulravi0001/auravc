@@ -161,7 +161,7 @@ function createCommandsEmbed() {
         name: '📜 Queue & Audio',
         value: [
           '`/nowplaying` • `/queue [page]` • `/shuffle`',
-          '`/remove <number>` • `/clear`',
+          '`/remove <number>` • `/clear` • `/music fix`',
           '`/autoplay` • `/loop <mode>` • `/filter <preset>`',
         ].join('\n'),
       },

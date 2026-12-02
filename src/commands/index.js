@@ -5,6 +5,7 @@ const queueCommands = require('./queue');
 const jtcCommands = require('./jtc');
 const setPfpCommands = require('./setpfp');
 const autofixCommands = require('./autofix');
+const musicCommands = require('./music');
 
 const rawCommands = [
   ...playCommands,
@@ -13,6 +14,7 @@ const rawCommands = [
   ...jtcCommands,
   ...setPfpCommands,
   ...autofixCommands,
+  ...musicCommands,
 ];
 
 // Deduplicate by slash command name
