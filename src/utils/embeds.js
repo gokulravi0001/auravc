@@ -166,8 +166,8 @@ function createCommandsEmbed() {
         ].join('\n'),
       },
       {
-        name: '🎙️ Join-to-Create VC',
-        value: '`/jtc set` • `/jtc status` • `/jtc disable`',
+        name: '🎙️ Server & Join-to-Create',
+        value: '`/jtc set` • `/jtc status` • `/jtc disable` • `/setpfp` (Owner)',
       }
     )
     .setFooter({ text: 'Use the icon buttons under Now Playing for instant control' });
