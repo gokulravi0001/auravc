@@ -110,6 +110,7 @@ const stopCommand = {
     if (!queue) return;
 
     await cleanupNowPlayingMessage(queue);
+    if (queue.metadata) queue.metadata.suppressEmptyNotice = true;
     queue.node.stop(false);
 
     return interaction.reply({

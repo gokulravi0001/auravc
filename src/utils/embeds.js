@@ -166,8 +166,8 @@ function createCommandsEmbed() {
         ].join('\n'),
       },
       {
-        name: '🎙️ Server & Join-to-Create',
-        value: '`/jtc set` • `/jtc status` • `/jtc disable` • `/setpfp` (Owner)',
+        name: '🎙️ Server & Admin',
+        value: '`/jtc set` • `/jtc status` • `/jtc disable` • `/setpfp` • `/autofix`',
       }
     )
     .setFooter({ text: 'Use the icon buttons under Now Playing for instant control' });
@@ -188,7 +188,7 @@ function createQueueEmbed(queue, page = 1, pageSize = 10) {
 
   if (current) {
     lines.push(
-      `**🎶 Now Playing:**\n[${truncate(current.title, 55)}](${current.url}) • \`${current.duration}\` (${current.requestedBy || 'Autoplay'})\n`
+      `**🎶 Now Playing:**\n[${truncate(current.title, 55)}](${current.url}) • \`${current.duration || '--:--'}\` (${current.requestedBy || 'Autoplay'})\n`
     );
   }
 
@@ -199,7 +199,7 @@ function createQueueEmbed(queue, page = 1, pageSize = 10) {
     slice.forEach((t, idx) => {
       const num = start + idx + 1;
       lines.push(
-        `**${num}.** [${truncate(t.title, 48)}](${t.url}) • \`${t.duration}\` — ${t.requestedBy || 'Autoplay'}`
+        `**${num}.** [${truncate(t.title, 48)}](${t.url}) • \`${t.duration || '--:--'}\` — ${t.requestedBy || 'Autoplay'}`
       );
     });
   }

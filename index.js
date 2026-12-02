@@ -15,10 +15,8 @@ const {
   Events,
   GatewayIntentBits,
   MessageFlags,
-  REST,
-  Routes,
 } = require('discord.js');
-const { allCommands } = require('./src/commands');
+const { allCommands, syncGuildCommands } = require('./src/commands');
 const { initPlayer, getQueueNodeOptions } = require('./src/player/initPlayer');
 const { handleMusicButton } = require('./src/player/handleButtons');
 const { handleVcChatMessage } = require('./src/player/handleVcChatLinks');
@@ -89,26 +87,11 @@ for (const cmd of allCommands) {
 }
 
 async function registerSlashCommands(readyClient) {
-  const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
-  const body = allCommands.map((c) => c.data.toJSON());
-
-  if (GUILD_ID) {
-    await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body });
-    console.log(`Registered ${body.length} guild slash commands for ${GUILD_ID}.`);
-    return;
-  }
-
-  // Clear global commands to avoid duplicates, then register per-guild for instant visibility
-  await rest.put(Routes.applicationCommands(CLIENT_ID), { body: [] });
-
-  for (const guild of readyClient.guilds.cache.values()) {
-    try {
-      await rest.put(Routes.applicationGuildCommands(CLIENT_ID, guild.id), { body });
-      console.log(`Registered ${body.length} instant slash commands in guild ${guild.name} (${guild.id}).`);
-    } catch (err) {
-      console.error(`Failed to register commands in guild ${guild.id}:`, err.message);
-    }
-  }
+  await syncGuildCommands(readyClient, {
+    token: DISCORD_TOKEN,
+    clientId: CLIENT_ID,
+    guildIdFilter: GUILD_ID,
+  });
 }
 
 let activePlayer = null;
@@ -169,10 +152,11 @@ client.once(Events.ClientReady, async (readyClient) => {
 client.on(Events.GuildCreate, async (guild) => {
   if (GUILD_ID) return;
   try {
-    const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
-    const body = allCommands.map((c) => c.data.toJSON());
-    await rest.put(Routes.applicationGuildCommands(CLIENT_ID, guild.id), { body });
-    console.log(`Registered ${body.length} instant slash commands for new guild ${guild.name} (${guild.id}).`);
+    await syncGuildCommands(client, {
+      token: DISCORD_TOKEN,
+      clientId: CLIENT_ID,
+      guildIdFilter: guild.id,
+    });
   } catch (err) {
     console.error(`Failed to register commands on GuildCreate (${guild.id}):`, err.message);
   }

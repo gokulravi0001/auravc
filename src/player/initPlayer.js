@@ -198,6 +198,10 @@ async function initPlayer(client) {
 
   player.events.on('emptyQueue', async (queue) => {
     await cleanupNowPlayingMessage(queue);
+    if (queue.metadata?.suppressEmptyNotice) {
+      queue.metadata.suppressEmptyNotice = false;
+      return;
+    }
     const channel = queue.metadata?.channel;
     if (!channel) return;
 

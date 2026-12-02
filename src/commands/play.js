@@ -113,10 +113,10 @@ const playCommand = {
       const errorEmbed = createErrorEmbed(
         `Could not play **${query.slice(0, 80)}**.\n\`${err.message?.slice(0, 180) || 'Unknown error'}\``
       );
-      if (interaction.replied) {
-        await interaction.followUp({ embeds: [errorEmbed], flags: MessageFlags.Ephemeral }).catch(() => {});
-      } else {
+      if (interaction.deferred || interaction.replied) {
         await interaction.editReply({ embeds: [errorEmbed] }).catch(() => {});
+      } else {
+        await interaction.reply({ embeds: [errorEmbed], flags: MessageFlags.Ephemeral }).catch(() => {});
       }
     }
   },
