@@ -52,14 +52,41 @@ async function cleanupNowPlayingMessage(queue) {
 async function initPlayer(client) {
   const player = new Player(client, {
     skipFFmpeg: false,
+    connectionTimeout: 15_000,
+    probeTimeout: 5_000,
   });
 
   player.on('error', (err) => {
     console.error('[Player Core Error]', err.message);
   });
 
+  player.on('debug', (msg) => {
+    const text = String(msg);
+    if (
+      text.includes('[YouTube') ||
+      text.includes('failed') ||
+      text.includes('Error') ||
+      text.includes('Fallback')
+    ) {
+      console.log('[PlayerDebug]', text.slice(0, 240));
+    }
+  });
+
   await player.extractors.register(YoutubeExtractor, {});
   await player.extractors.loadMulti(DefaultExtractors);
+
+  // Guard YoutubeExtractor stream extraction against hanging forever on cloud IPs
+  const ytExtractor = player.extractors.store.get(YoutubeExtractor.identifier);
+  if (ytExtractor && typeof ytExtractor._stream === 'function') {
+    const originalStream = ytExtractor._stream.bind(ytExtractor);
+    ytExtractor._stream = (info) =>
+      Promise.race([
+        originalStream(info),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('YouTube stream extraction timed out (12s)')), 12_000)
+        ),
+      ]);
+  }
 
   player.events.on('playerStart', async (queue, track) => {
     console.log(

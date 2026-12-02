@@ -1,5 +1,5 @@
 const { SlashCommandBuilder, MessageFlags } = require('discord.js');
-const { useMainPlayer, QueryType } = require('discord-player');
+const { useMainPlayer, QueryType, SearchResult } = require('discord-player');
 const { createQueuedEmbed, createErrorEmbed } = require('../utils/embeds');
 const { ensureVoiceChannel } = require('../utils/voiceChecks');
 const { getQueueNodeOptions } = require('../player/initPlayer');
@@ -56,31 +56,52 @@ const playCommand = {
 
     try {
       const resolvedInput = await resolvePlayableInput(player, query, interaction.user);
-      const { track, searchResult, queue } = await player.play(voiceChannel, resolvedInput, {
+      const searchResult =
+        resolvedInput instanceof SearchResult
+          ? resolvedInput
+          : await player.search(resolvedInput, { requestedBy: interaction.user });
+
+      if (!searchResult || searchResult.isEmpty()) {
+        return interaction.editReply({
+          embeds: [createErrorEmbed(`No tracks found for **${query.slice(0, 80)}**.`)],
+        });
+      }
+
+      const firstTrack = searchResult.tracks[0];
+      const playlist = searchResult.playlist || null;
+      const existingQueue = player.nodes.get(interaction.guildId);
+      const estimatedPosition = existingQueue?.currentTrack ? existingQueue.tracks.size + 1 : 0;
+
+      // Reply immediately so Discord never gets stuck on "is thinking..."
+      await interaction.editReply({
+        embeds: [
+          createQueuedEmbed({
+            track: firstTrack,
+            playlist,
+            queue: existingQueue || { tracks: { size: searchResult.tracks.length - 1 } },
+            position: estimatedPosition,
+          }),
+        ],
+      });
+
+      const { track, queue } = await player.play(voiceChannel, searchResult, {
         requestedBy: interaction.user,
         nodeOptions: getQueueNodeOptions(interaction.channel),
       });
 
-      const playlist = searchResult.playlist || null;
-      const position = queue.tracks.size;
-
-      await interaction.editReply({
-        embeds: [createQueuedEmbed({ track, playlist, queue, position })],
-      });
-
-      // Refresh the active Now Playing embed so "Up Next" stays accurate
       if (queue.currentTrack && queue.currentTrack.id !== track.id) {
         await refreshNowPlayingMessage(queue);
       }
     } catch (err) {
       console.error('[Play Error]', err);
-      await interaction.editReply({
-        embeds: [
-          createErrorEmbed(
-            `Could not play **${query.slice(0, 80)}**.\n\`${err.message?.slice(0, 180) || 'Unknown error'}\``
-          ),
-        ],
-      });
+      const errorEmbed = createErrorEmbed(
+        `Could not play **${query.slice(0, 80)}**.\n\`${err.message?.slice(0, 180) || 'Unknown error'}\``
+      );
+      if (interaction.replied) {
+        await interaction.followUp({ embeds: [errorEmbed], flags: MessageFlags.Ephemeral }).catch(() => {});
+      } else {
+        await interaction.editReply({ embeds: [errorEmbed] }).catch(() => {});
+      }
     }
   },
 };
