@@ -4,7 +4,7 @@ if (ffmpegPath && !process.env.FFMPEG_PATH) {
 }
 
 const { Player, QueryType } = require('discord-player');
-const { DefaultExtractors } = require('@discord-player/extractor');
+const { DefaultExtractors, SoundCloudExtractor } = require('@discord-player/extractor');
 const { YoutubeExtractor } = require('discord-player-youtubei');
 const {
   createNowPlayingEmbed,
@@ -13,6 +13,7 @@ const {
   COLORS,
 } = require('../utils/embeds');
 const { createPlayerControls } = require('../utils/controls');
+const { resolveSaavnStream, cleanTrackSearchQuery } = require('../utils/saavnStream');
 
 const DEFAULT_VOLUME = Math.min(
   150,
@@ -26,6 +27,7 @@ function getQueueNodeOptions(channel) {
       nowPlayingMessage: null,
     },
     volume: DEFAULT_VOLUME,
+    selfDeaf: false,
     leaveOnEmpty: true,
     leaveOnEmptyCooldown: 60_000,
     leaveOnEnd: true,
@@ -75,17 +77,54 @@ async function initPlayer(client) {
   await player.extractors.register(YoutubeExtractor, {});
   await player.extractors.loadMulti(DefaultExtractors);
 
-  // Guard YoutubeExtractor stream extraction against hanging forever on cloud IPs
+  // Wrap YoutubeExtractor stream extraction with a fast 6s timeout + JioSaavn/SoundCloud fallback
+  // so YouTube 403 blocks on cloud IPs never cause silent 1-second track skips.
   const ytExtractor = player.extractors.store.get(YoutubeExtractor.identifier);
+  const scExtractor = player.extractors.store.get(SoundCloudExtractor.identifier);
   if (ytExtractor && typeof ytExtractor._stream === 'function') {
     const originalStream = ytExtractor._stream.bind(ytExtractor);
-    ytExtractor._stream = (info) =>
-      Promise.race([
-        originalStream(info),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('YouTube stream extraction timed out (12s)')), 12_000)
-        ),
-      ]);
+    ytExtractor._stream = async (info) => {
+      try {
+        const ytStream = await Promise.race([
+          originalStream(info),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('YouTube stream extraction timed out (6s)')), 6_000)
+          ),
+        ]);
+        if (ytStream) return ytStream;
+      } catch (ytErr) {
+        console.warn(`[YouTubeStreamFallback] "${info.title}": ${ytErr.message}`);
+      }
+
+      const saavn = await resolveSaavnStream(info.title, info.author);
+      if (saavn?.url) {
+        console.log(`[StreamFallback] JioSaavn 320kbps matched "${saavn.title}" (${saavn.durationSec}s)`);
+        return saavn.url;
+      }
+
+      if (scExtractor) {
+        const query = cleanTrackSearchQuery(info.title, info.author);
+        if (query) {
+          const scRes = await player
+            .search(query, {
+              requestedBy: info.requestedBy,
+              searchEngine: QueryType.SOUNDCLOUD_SEARCH,
+            })
+            .catch(() => null);
+          const scTrack =
+            scRes?.tracks?.find((t) => t.durationMS > 35_000) || scRes?.tracks?.[0];
+          if (scTrack) {
+            const scStream = await scExtractor.stream(scTrack).catch(() => null);
+            if (scStream) {
+              console.log(`[StreamFallback] SoundCloud matched "${scTrack.title}" (${scTrack.duration})`);
+              return scStream;
+            }
+          }
+        }
+      }
+
+      throw new Error('Could not extract audio stream from YouTube, JioSaavn, or SoundCloud');
+    };
   }
 
   player.events.on('playerStart', async (queue, track) => {
@@ -148,29 +187,8 @@ async function initPlayer(client) {
       .catch(() => {});
   });
 
-  player.events.on('playerError', async (queue, error, track) => {
+  player.events.on('playerError', (queue, error, track) => {
     console.error(`[PlayerError] (${track?.title || 'unknown'}): ${error.message}`);
-
-    // Automatic SoundCloud fallback if YouTube/Spotify stream extraction fails on cloud IP
-    if (track && track.source !== 'soundcloud' && !track.metadata?.isFallback) {
-      try {
-        const searchTerms = `${track.title} ${track.author && track.author !== 'Unknown Artist' ? track.author : ''}`.trim();
-        const fallback = await player.search(searchTerms, {
-          requestedBy: track.requestedBy,
-          searchEngine: QueryType.SOUNDCLOUD_SEARCH,
-        });
-
-        const altTrack = fallback.tracks.find((t) => t.durationMS > 30_000) || fallback.tracks[0];
-        if (altTrack) {
-          altTrack.metadata = { ...(altTrack.metadata || {}), isFallback: true };
-          console.log(`[StreamFallback] Retrying via SoundCloud: "${altTrack.title}" (${altTrack.duration})`);
-          queue.insertTrack(altTrack, 0);
-          return;
-        }
-      } catch (fbErr) {
-        console.error('[StreamFallback Error]', fbErr.message);
-      }
-    }
 
     const channel = queue.metadata?.channel;
     if (!channel) return;

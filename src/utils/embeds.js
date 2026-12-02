@@ -40,7 +40,7 @@ function getRepeatLabel(mode) {
 function buildProgressBar(queue, size = 14) {
   const timestamp = queue.node.getTimestamp();
   if (!timestamp || timestamp.total.value === 0) {
-    return '`🔴 LIVE`';
+    return queue.currentTrack?.raw?.live ? '`🔴 LIVE`' : `\`0:00\` 🔘${'▬'.repeat(size - 1)} \`Playing\``;
   }
 
   const current = timestamp.current.value;
@@ -81,7 +81,7 @@ function createNowPlayingEmbed(queue, track) {
     .setURL(track.url || null)
     .setDescription(
       [
-        `by **${truncate(track.author, 45)}** • 🙋 ${track.requestedBy || 'Autoplay'}`,
+        `by **${truncate(track.author || 'Unknown Artist', 45)}** • 🙋 ${track.requestedBy || 'Autoplay'}`,
         '',
         progress,
         '',

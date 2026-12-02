@@ -14,6 +14,7 @@
     "@discord-player/extractor": "^7.2.0",
     "@discordjs/voice": "^0.19.2",
     "bgutils-js": "^4.0.3",
+    "crypto-js": "^4.2.0",
     "discord-player": "^7.2.0",
     "discord-player-youtubei": "^3.1.4",
     "discord.js": "^14.28.1",
