@@ -5,7 +5,7 @@ const { createQueuedEmbed, createErrorEmbed } = require('../utils/embeds');
 const { resolvePlayableInput } = require('../utils/resolveQuery');
 
 const MUSIC_URL_REGEX =
-  /https?:\/\/(?:www\.|m\.|music\.|open\.)?(?:youtube\.com|youtu\.be|spotify\.com|spotify\.link|soundcloud\.com|music\.apple\.com|vimeo\.com)\/[^\s<>()]+|https?:\/\/[^\s<>()]+\.(?:mp3|wav|ogg|flac|m4a)(?:\?[^\s<>()]*)?/i;
+  /https?:\/\/(?:www\.|m\.|music\.|open\.)?(?:youtube\.com|youtu\.be|spotify\.com|spotify\.link|soundcloud\.com|music\.apple\.com|vimeo\.com|jiosaavn\.com)\/[^\s<>()]+|https?:\/\/[^\s<>()]+\.(?:mp3|wav|ogg|flac|m4a)(?:\?[^\s<>()]*)?/i;
 
 /**
  * Automatically plays YouTube, Spotify, or supported music links posted in a VC's text chat.

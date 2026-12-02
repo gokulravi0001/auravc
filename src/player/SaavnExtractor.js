@@ -1,0 +1,125 @@
+const { BaseExtractor, Track, QueryType, Util } = require('discord-player');
+const {
+  searchSaavnTracks,
+  fetchSaavnSongById,
+  resolveSaavnStream,
+  openSaavnBufferedStream,
+} = require('../utils/saavnStream');
+
+const SAAVN_URL_REGEX = /^https?:\/\/(?:www\.)?jiosaavn\.com\/song\/([^/?#]+)\/([a-zA-Z0-9_-]+)/i;
+const SAAVN_ID_PREFIX = /^saavn:([a-zA-Z0-9_-]+)$/i;
+
+class SaavnExtractor extends BaseExtractor {
+  static identifier = 'com.auravc.saavn-extractor';
+
+  constructor(context, options) {
+    super(context, options);
+    // Prioritize clean studio tracks for text searches while leaving YouTube/Spotify URLs to their native extractors
+    this.priority = 10;
+    this.protocols = ['saavn'];
+  }
+
+  async activate() {
+    this.protocols = ['saavn'];
+  }
+
+  async deactivate() {
+    this.protocols = [];
+  }
+
+  async validate(query, type) {
+    if (typeof query !== 'string' || !query.trim()) return false;
+    const trimmed = query.trim();
+
+    if (SAAVN_ID_PREFIX.test(trimmed) || SAAVN_URL_REGEX.test(trimmed)) {
+      return true;
+    }
+
+    if (/^https?:\/\//i.test(trimmed)) {
+      return false;
+    }
+
+    return [
+      QueryType.AUTO,
+      QueryType.AUTO_SEARCH,
+      QueryType.ARBITRARY,
+    ].includes(type);
+  }
+
+  buildTrack(item, requestedBy) {
+    return new Track(this.context.player, {
+      title: item.title,
+      description: `${item.title} by ${item.author}`,
+      author: item.author,
+      url: item.url,
+      thumbnail: item.thumbnail,
+      duration: Util.buildTimeCode(Util.parseMS((item.durationSec || 0) * 1000)),
+      views: 0,
+      requestedBy,
+      source: 'arbitrary',
+      queryType: QueryType.ARBITRARY,
+      metadata: {
+        saavnId: item.id,
+        saavnStreamUrl: item.streamUrl,
+        sourceLabel: 'studio',
+      },
+      async requestMetadata() {
+        return this.metadata;
+      },
+    });
+  }
+
+  async handle(query, context) {
+    const trimmed = query.trim();
+
+    const idMatch = trimmed.match(SAAVN_ID_PREFIX);
+    if (context.protocol === 'saavn' || idMatch) {
+      const songId = idMatch ? idMatch[1] : trimmed;
+      const song = await fetchSaavnSongById(songId);
+      return song
+        ? this.createResponse(null, [this.buildTrack(song, context.requestedBy)])
+        : this.createResponse(null, []);
+    }
+
+    const urlMatch = trimmed.match(SAAVN_URL_REGEX);
+    if (urlMatch) {
+      const slugQuery = urlMatch[1].replace(/-/g, ' ');
+      const results = await searchSaavnTracks(slugQuery, 5);
+      const exact = results.find((r) => r.url === trimmed.split('?')[0]) || results[0];
+      return exact
+        ? this.createResponse(null, [this.buildTrack(exact, context.requestedBy)])
+        : this.createResponse(null, []);
+    }
+
+    const items = await searchSaavnTracks(trimmed, 8);
+    const tracks = items.map((item) => this.buildTrack(item, context.requestedBy));
+    return this.createResponse(null, tracks);
+  }
+
+  async stream(info) {
+    const directUrl = info.metadata?.saavnStreamUrl;
+    if (directUrl) {
+      return await openSaavnBufferedStream(directUrl);
+    }
+
+    const resolved = await resolveSaavnStream(info.title, info.author);
+    if (resolved?.url) {
+      return await openSaavnBufferedStream(resolved.url);
+    }
+
+    throw new Error(`Could not stream "${info.title}" from studio catalog`);
+  }
+
+  async getRelatedTracks(track) {
+    const items = await searchSaavnTracks(`${track.author} ${track.title}`, 5);
+    const filtered = items.filter((i) => i.url !== track.url);
+    return this.createResponse(
+      null,
+      filtered.map((item) => this.buildTrack(item, track.requestedBy))
+    );
+  }
+}
+
+module.exports = {
+  SaavnExtractor,
+};

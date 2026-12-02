@@ -26,15 +26,28 @@ const playCommand = {
 
     try {
       const player = useMainPlayer();
-      const results = await player.search(query, {
-        searchEngine: QueryType.AUTO,
-      });
+      // Prefer Spotify catalog if credentials are configured, else fast Studio/JioSaavn + SoundCloud/YT fallback
+      let results = await player
+        .search(query, { searchEngine: QueryType.SPOTIFY_SEARCH })
+        .catch(() => null);
+
+      if (!results || results.tracks.length === 0) {
+        results = await player.search(query, {
+          searchEngine: QueryType.AUTO,
+        });
+      }
 
       const choices = results.tracks.slice(0, 8).map((t) => {
         const label = `${t.title} — ${t.author} (${t.duration})`;
+        let value = t.url;
+        if (value.length > 100) {
+          value = t.metadata?.saavnId
+            ? `saavn:${t.metadata.saavnId}`
+            : `${t.title} ${t.author}`.slice(0, 100);
+        }
         return {
           name: label.length > 100 ? `${label.slice(0, 97)}...` : label,
-          value: t.url.length <= 100 ? t.url : t.title.slice(0, 100),
+          value,
         };
       });
 

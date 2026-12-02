@@ -4,8 +4,9 @@ if (ffmpegPath && !process.env.FFMPEG_PATH) {
 }
 
 const { Player, QueryType } = require('discord-player');
-const { DefaultExtractors, SoundCloudExtractor } = require('@discord-player/extractor');
+const { DefaultExtractors, SoundCloudExtractor, SpotifyExtractor } = require('@discord-player/extractor');
 const { YoutubeExtractor } = require('discord-player-youtubei');
+const { SaavnExtractor } = require('./SaavnExtractor');
 const {
   createNowPlayingEmbed,
   createInfoEmbed,
@@ -81,6 +82,8 @@ async function initPlayer(client) {
     }
   });
 
+  await player.extractors.register(SaavnExtractor, {});
+
   // Only try lightweight VISIONOS client for YouTube so blocked cloud IPs fail in ~100ms
   // without spawning heavy background BotGuard/JSDOM worker threads that starve audio CPU.
   await player.extractors.register(YoutubeExtractor, {
@@ -98,6 +101,22 @@ async function initPlayer(client) {
     },
   });
   await player.extractors.loadMulti(DefaultExtractors);
+
+  // Stream Spotify tracks via buffered JioSaavn 320kbps first for accurate studio audio,
+  // falling back to SoundCloud / YouTube bridge only when not in catalog.
+  const spExtractor = player.extractors.store.get(SpotifyExtractor.identifier);
+  if (spExtractor) {
+    spExtractor._stream = async (_url, info) => {
+      const saavn = await resolveSaavnStream(info.title, info.author);
+      if (saavn?.url) {
+        console.log(`[Spotify->Studio] "${info.title}" -> "${saavn.title}" (${saavn.durationSec}s)`);
+        return await openSaavnBufferedStream(saavn.url);
+      }
+      const bridged = await spExtractor.context.requestBridge(info, spExtractor).catch(() => null);
+      if (bridged?.result) return bridged.result;
+      throw new Error(`Could not stream Spotify track "${info.title}"`);
+    };
+  }
 
   // Wrap YoutubeExtractor stream extraction with a fast 5s timeout + buffered JioSaavn/SoundCloud fallback.
   const ytExtractor = player.extractors.store.get(YoutubeExtractor.identifier);

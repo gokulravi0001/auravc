@@ -20,6 +20,9 @@ const SOURCE_META = {
 };
 
 function getSourceBadge(track) {
+  if (track?.metadata?.sourceLabel === 'studio') {
+    return '🎵 Studio';
+  }
   const meta = SOURCE_META[track?.source] || { label: 'Audio', emoji: '🎵' };
   return `${meta.emoji} ${meta.label}`;
 }
