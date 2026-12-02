@@ -34,6 +34,10 @@ async function initPlayer(client) {
     skipFFmpeg: false,
   });
 
+  player.on('error', (err) => {
+    console.error('[Player Core Error]', err.message);
+  });
+
   await player.extractors.register(YoutubeExtractor, {});
   await player.extractors.loadMulti(DefaultExtractors);
 

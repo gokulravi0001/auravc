@@ -70,16 +70,26 @@ for (const cmd of allCommands) {
   client.commands.set(cmd.data.name, cmd);
 }
 
-async function registerSlashCommands() {
+async function registerSlashCommands(readyClient) {
   const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
   const body = allCommands.map((c) => c.data.toJSON());
 
   if (GUILD_ID) {
     await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body });
     console.log(`Registered ${body.length} guild slash commands for ${GUILD_ID}.`);
-  } else {
-    await rest.put(Routes.applicationCommands(CLIENT_ID), { body });
-    console.log(`Registered ${body.length} global slash commands.`);
+    return;
+  }
+
+  // Clear global commands to avoid duplicates, then register per-guild for instant visibility
+  await rest.put(Routes.applicationCommands(CLIENT_ID), { body: [] });
+
+  for (const guild of readyClient.guilds.cache.values()) {
+    try {
+      await rest.put(Routes.applicationGuildCommands(CLIENT_ID, guild.id), { body });
+      console.log(`Registered ${body.length} instant slash commands in guild ${guild.name} (${guild.id}).`);
+    } catch (err) {
+      console.error(`Failed to register commands in guild ${guild.id}:`, err.message);
+    }
   }
 }
 
@@ -89,9 +99,21 @@ client.once(Events.ClientReady, async (readyClient) => {
   try {
     await initPlayer(client);
     console.log('Music player & extractors initialized (YouTube, Spotify, SoundCloud, Apple Music, Direct Links).');
-    await registerSlashCommands();
+    await registerSlashCommands(readyClient);
   } catch (err) {
     console.error('Initialization error:', err);
+  }
+});
+
+client.on(Events.GuildCreate, async (guild) => {
+  if (GUILD_ID) return;
+  try {
+    const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
+    const body = allCommands.map((c) => c.data.toJSON());
+    await rest.put(Routes.applicationGuildCommands(CLIENT_ID, guild.id), { body });
+    console.log(`Registered ${body.length} instant slash commands for new guild ${guild.name} (${guild.id}).`);
+  } catch (err) {
+    console.error(`Failed to register commands on GuildCreate (${guild.id}):`, err.message);
   }
 });
 
