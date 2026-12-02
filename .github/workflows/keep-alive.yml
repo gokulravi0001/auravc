@@ -1,0 +1,13 @@
+name: Keep Aura VC Bot Awake
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render health endpoint
+        run: curl -sS --max-time 15 -o /dev/null -w "Status %{http_code}\n" https://aura-vc-bot.onrender.com/health || true

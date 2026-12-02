@@ -16,18 +16,22 @@ const { handleMusicButton } = require('./src/player/handleButtons');
 const { handleVoiceStateUpdate } = require('./src/jtc/handleJtc');
 const { createErrorEmbed } = require('./src/utils/embeds');
 
-const { DISCORD_TOKEN, CLIENT_ID, GUILD_ID, PORT } = process.env;
+const {
+  DISCORD_TOKEN,
+  CLIENT_ID,
+  GUILD_ID,
+  PORT,
+  RENDER_EXTERNAL_URL,
+  KEEP_ALIVE_URL,
+} = process.env;
 
-if (PORT) {
-  http
-    .createServer((req, res) => {
-      res.writeHead(200, { 'Content-Type': 'text/plain' });
-      res.end('Aura VC bot is running');
-    })
-    .listen(Number(PORT), () => {
-      console.log(`Health check server listening on port ${PORT}`);
-    });
-}
+process.on('unhandledRejection', (reason) => {
+  console.error('[UnhandledRejection]', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[UncaughtException]', err);
+});
 
 if (!DISCORD_TOKEN || !CLIENT_ID) {
   console.error(
@@ -42,6 +46,24 @@ const client = new Client({
     GatewayIntentBits.GuildVoiceStates,
   ],
 });
+
+if (PORT) {
+  http
+    .createServer((req, res) => {
+      const payload = JSON.stringify({
+        status: 'ok',
+        ready: client.isReady(),
+        uptimeSeconds: Math.floor(process.uptime()),
+        guilds: client.guilds.cache.size,
+        pingMs: client.ws.ping,
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(payload);
+    })
+    .listen(Number(PORT), () => {
+      console.log(`Health check server listening on port ${PORT}`);
+    });
+}
 
 client.commands = new Collection();
 for (const cmd of allCommands) {
@@ -115,5 +137,29 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
     console.error('[VoiceStateUpdate Error]', err);
   }
 });
+
+client.on(Events.Error, (err) => {
+  console.error('[Discord Client Error]', err);
+});
+
+client.on(Events.ShardError, (err) => {
+  console.error('[Discord Shard Error]', err);
+});
+
+client.on(Events.ShardReconnecting, (id) => {
+  console.warn(`[Shard ${id}] Reconnecting to Discord...`);
+});
+
+client.on(Events.ShardResume, (id) => {
+  console.log(`[Shard ${id}] Connection resumed.`);
+});
+
+const pingTarget = KEEP_ALIVE_URL || RENDER_EXTERNAL_URL;
+if (pingTarget) {
+  const pingUrl = `${pingTarget.replace(/\/$/, '')}/health`;
+  setInterval(() => {
+    fetch(pingUrl).catch(() => {});
+  }, 10 * 60 * 1000).unref();
+}
 
 client.login(DISCORD_TOKEN);
