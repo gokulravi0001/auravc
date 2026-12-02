@@ -10,6 +10,7 @@ const {
 const { ensureVoiceChannel, ensureActiveQueue } = require('../utils/voiceChecks');
 const { cleanupNowPlayingMessage, getQueueNodeOptions } = require('../player/initPlayer');
 const { refreshNowPlayingMessage } = require('../player/handleButtons');
+const { setActiveVc, removeActiveVc } = require('../utils/vcStore');
 
 function parseTimestampToMs(input) {
   const trimmed = input.trim();
@@ -293,6 +294,8 @@ const connectCommand = {
       useQueue(interaction.guildId) ||
       player.queues.create(interaction.guild, getQueueNodeOptions(interaction.channel));
 
+    setActiveVc(interaction.guildId, voiceChannel.id, interaction.channelId);
+
     if (!queue.connection) {
       await queue.connect(voiceChannel);
     }
@@ -301,7 +304,7 @@ const connectCommand = {
       embeds: [
         createInfoEmbed(
           '🔊 Connected',
-          `Joined **${voiceChannel.name}**! Use \`/play\` to queue music.`,
+          `Joined **${voiceChannel.name}**! I'll stay here 24/7 until you run \`/disconnect\`.`,
           COLORS.ADDED
         ),
       ],
@@ -316,6 +319,7 @@ const disconnectCommand = {
   async execute(interaction) {
     const botChannel = interaction.guild.members.me?.voice?.channel;
     if (!botChannel) {
+      removeActiveVc(interaction.guildId);
       return interaction.reply({
         embeds: [createErrorEmbed('I am not connected to any voice channel.')],
         flags: MessageFlags.Ephemeral,
@@ -324,6 +328,8 @@ const disconnectCommand = {
 
     const voiceChannel = await ensureVoiceChannel(interaction);
     if (!voiceChannel) return;
+
+    removeActiveVc(interaction.guildId);
 
     const queue = useQueue(interaction.guildId);
     if (queue) {

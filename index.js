@@ -19,12 +19,18 @@ const {
   Routes,
 } = require('discord.js');
 const { allCommands } = require('./src/commands');
-const { initPlayer } = require('./src/player/initPlayer');
+const { initPlayer, getQueueNodeOptions } = require('./src/player/initPlayer');
 const { handleMusicButton } = require('./src/player/handleButtons');
 const { handleVcChatMessage } = require('./src/player/handleVcChatLinks');
 const { handleVoiceStateUpdate } = require('./src/jtc/handleJtc');
 const { createErrorEmbed } = require('./src/utils/embeds');
 const { disableMessageButtons } = require('./src/utils/voiceChecks');
+const {
+  getActiveVc,
+  getAllActiveVcs,
+  setActiveVc,
+  removeActiveVc,
+} = require('./src/utils/vcStore');
 
 const {
   DISCORD_TOKEN,
@@ -106,6 +112,42 @@ async function registerSlashCommands(readyClient) {
 }
 
 let activePlayer = null;
+const reconnectingGuilds = new Set();
+
+async function rejoinSavedVc(guildId) {
+  if (!activePlayer || reconnectingGuilds.has(guildId)) return;
+  const saved = getActiveVc(guildId);
+  if (!saved) return;
+
+  reconnectingGuilds.add(guildId);
+  try {
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild) return;
+
+    const voiceChannel = guild.channels.cache.get(saved.voiceChannelId);
+    if (!voiceChannel?.isVoiceBased()) {
+      removeActiveVc(guildId);
+      return;
+    }
+
+    const me = guild.members.me;
+    if (me?.voice?.channelId === voiceChannel.id) return;
+
+    const textChannel = guild.channels.cache.get(saved.textChannelId) || voiceChannel;
+    const existing = activePlayer.queues.get(guildId);
+    const queue =
+      existing && !existing.deleted
+        ? existing
+        : activePlayer.queues.create(guild, getQueueNodeOptions(textChannel));
+
+    await queue.connect(voiceChannel);
+    console.log(`[24/7 VC] Connected to ${voiceChannel.name} in ${guild.name}`);
+  } catch (err) {
+    console.error(`[24/7 VC Rejoin Error] (${guildId}):`, err.message);
+  } finally {
+    reconnectingGuilds.delete(guildId);
+  }
+}
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(`Logged in as ${readyClient.user.tag}`);
@@ -114,6 +156,11 @@ client.once(Events.ClientReady, async (readyClient) => {
     activePlayer = await initPlayer(client);
     console.log('Music player & extractors initialized (YouTube, Spotify, SoundCloud, Apple Music, Direct Links).');
     await registerSlashCommands(readyClient);
+
+    // Rejoin any saved 24/7 voice channels after restart
+    for (const guildId of Object.keys(getAllActiveVcs())) {
+      await rejoinSavedVc(guildId);
+    }
   } catch (err) {
     console.error('Initialization error:', err);
   }
@@ -168,6 +215,19 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
 client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
   try {
+    // Keep bot in VC 24/7 unless /disconnect explicitly removed it from vcStore
+    if (oldState.member?.id === client.user?.id || newState.member?.id === client.user?.id) {
+      const guildId = (newState.guild || oldState.guild)?.id;
+      if (guildId) {
+        if (newState.channelId && newState.channelId !== oldState.channelId) {
+          const existing = getActiveVc(guildId);
+          setActiveVc(guildId, newState.channelId, existing?.textChannelId || newState.channelId);
+        } else if (oldState.channelId && !newState.channelId && getActiveVc(guildId)) {
+          setTimeout(() => rejoinSavedVc(guildId), 2500).unref();
+        }
+      }
+    }
+
     await handleVoiceStateUpdate(oldState, newState);
   } catch (err) {
     console.error('[VoiceStateUpdate Error]', err);

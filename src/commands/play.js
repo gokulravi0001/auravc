@@ -5,6 +5,7 @@ const { ensureVoiceChannel } = require('../utils/voiceChecks');
 const { getQueueNodeOptions } = require('../player/initPlayer');
 const { refreshNowPlayingMessage } = require('../player/handleButtons');
 const { resolvePlayableInput } = require('../utils/resolveQuery');
+const { setActiveVc } = require('../utils/vcStore');
 
 const playCommand = {
   data: new SlashCommandBuilder()
@@ -96,6 +97,8 @@ const playCommand = {
           }),
         ],
       });
+
+      setActiveVc(interaction.guildId, voiceChannel.id, interaction.channelId);
 
       const { track, queue } = await player.play(voiceChannel, searchResult, {
         requestedBy: interaction.user,
