@@ -14,6 +14,26 @@ const {
 } = require('../utils/embeds');
 const { createPlayerControls } = require('../utils/controls');
 
+const DEFAULT_VOLUME = Math.min(
+  150,
+  Math.max(1, Number.parseInt(process.env.DEFAULT_VOLUME || '80', 10) || 80)
+);
+
+function getQueueNodeOptions(channel) {
+  return {
+    metadata: {
+      channel,
+      nowPlayingMessage: null,
+    },
+    volume: DEFAULT_VOLUME,
+    leaveOnEmpty: true,
+    leaveOnEmptyCooldown: 60_000,
+    leaveOnEnd: true,
+    leaveOnEndCooldown: 120_000,
+    bufferingTimeout: 15_000,
+  };
+}
+
 /**
  * Deletes the previous Now Playing message for a guild queue if it exists.
  */
@@ -124,4 +144,5 @@ async function initPlayer(client) {
 module.exports = {
   initPlayer,
   cleanupNowPlayingMessage,
+  getQueueNodeOptions,
 };

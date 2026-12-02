@@ -13,6 +13,7 @@ const {
 const { allCommands } = require('./src/commands');
 const { initPlayer } = require('./src/player/initPlayer');
 const { handleMusicButton } = require('./src/player/handleButtons');
+const { handleVcChatMessage } = require('./src/player/handleVcChatLinks');
 const { handleVoiceStateUpdate } = require('./src/jtc/handleJtc');
 const { createErrorEmbed } = require('./src/utils/embeds');
 
@@ -44,6 +45,8 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
   ],
 });
 
@@ -157,6 +160,14 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
     await handleVoiceStateUpdate(oldState, newState);
   } catch (err) {
     console.error('[VoiceStateUpdate Error]', err);
+  }
+});
+
+client.on(Events.MessageCreate, async (message) => {
+  try {
+    await handleVcChatMessage(message);
+  } catch (err) {
+    console.error('[MessageCreate Error]', err);
   }
 });
 

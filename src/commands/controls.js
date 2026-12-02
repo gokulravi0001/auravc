@@ -8,7 +8,7 @@ const {
   COLORS,
 } = require('../utils/embeds');
 const { ensureVoiceChannel, ensureActiveQueue } = require('../utils/voiceChecks');
-const { cleanupNowPlayingMessage } = require('../player/initPlayer');
+const { cleanupNowPlayingMessage, getQueueNodeOptions } = require('../player/initPlayer');
 const { refreshNowPlayingMessage } = require('../player/handleButtons');
 
 function parseTimestampToMs(input) {
@@ -317,25 +317,9 @@ const connectCommand = {
     }
 
     const player = useMainPlayer();
-    const defaultVolume = Math.min(
-      150,
-      Math.max(1, Number.parseInt(process.env.DEFAULT_VOLUME || '80', 10) || 80)
-    );
-
     const queue =
       useQueue(interaction.guildId) ||
-      player.queues.create(interaction.guild, {
-        metadata: {
-          channel: interaction.channel,
-          nowPlayingMessage: null,
-        },
-        volume: defaultVolume,
-        leaveOnEmpty: true,
-        leaveOnEmptyCooldown: 60_000,
-        leaveOnEnd: true,
-        leaveOnEndCooldown: 120_000,
-        bufferingTimeout: 15_000,
-      });
+      player.queues.create(interaction.guild, getQueueNodeOptions(interaction.channel));
 
     if (!queue.connection) {
       await queue.connect(voiceChannel);

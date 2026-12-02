@@ -2,12 +2,8 @@ const { SlashCommandBuilder, MessageFlags } = require('discord.js');
 const { useMainPlayer, QueryType } = require('discord-player');
 const { createQueuedEmbed, createErrorEmbed } = require('../utils/embeds');
 const { ensureVoiceChannel } = require('../utils/voiceChecks');
+const { getQueueNodeOptions } = require('../player/initPlayer');
 const { refreshNowPlayingMessage } = require('../player/handleButtons');
-
-const DEFAULT_VOLUME = Math.min(
-  150,
-  Math.max(1, Number.parseInt(process.env.DEFAULT_VOLUME || '80', 10) || 80)
-);
 
 const playCommand = {
   data: new SlashCommandBuilder()
@@ -59,18 +55,7 @@ const playCommand = {
     try {
       const { track, searchResult, queue } = await player.play(voiceChannel, query, {
         requestedBy: interaction.user,
-        nodeOptions: {
-          metadata: {
-            channel: interaction.channel,
-            nowPlayingMessage: null,
-          },
-          volume: DEFAULT_VOLUME,
-          leaveOnEmpty: true,
-          leaveOnEmptyCooldown: 60_000,
-          leaveOnEnd: true,
-          leaveOnEndCooldown: 120_000,
-          bufferingTimeout: 15_000,
-        },
+        nodeOptions: getQueueNodeOptions(interaction.channel),
       });
 
       const playlist = searchResult.playlist || null;
