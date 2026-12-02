@@ -106,6 +106,33 @@ async function fetchSaavnSongById(songId) {
   }
 }
 
+async function fetchSaavnRecommendations(songId) {
+  if (!songId) return [];
+  try {
+    const url = `https://www.jiosaavn.com/api.php?__call=reco.getreco&_format=json&_marker=0&cc=in&pid=${encodeURIComponent(songId)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return [];
+
+    const json = await res.json();
+    const list = Array.isArray(json)
+      ? json
+      : Array.isArray(json?.[songId])
+        ? json[songId]
+        : [];
+    return list.map(mapSaavnSong).filter(Boolean);
+  } catch (err) {
+    console.error('[SaavnReco Error]', err.message);
+    return [];
+  }
+}
+
+function normalizeTitleKey(title) {
+  return cleanTrackSearchQuery(title, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0900-\u0fff]+/g, ' ')
+    .trim();
+}
+
 /**
  * Resolves a single matching JioSaavn 320kbps MP4 stream for a track title/author.
  */
@@ -158,6 +185,8 @@ async function openSaavnBufferedStream(url) {
 module.exports = {
   searchSaavnTracks,
   fetchSaavnSongById,
+  fetchSaavnRecommendations,
+  normalizeTitleKey,
   resolveSaavnStream,
   openSaavnBufferedStream,
   cleanTrackSearchQuery,

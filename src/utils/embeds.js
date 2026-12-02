@@ -162,7 +162,7 @@ function createCommandsEmbed() {
         value: [
           '`/nowplaying` • `/queue [page]` • `/shuffle`',
           '`/remove <number>` • `/clear`',
-          '`/loop <mode>` • `/filter <preset>`',
+          '`/autoplay` • `/loop <mode>` • `/filter <preset>`',
         ].join('\n'),
       },
       {

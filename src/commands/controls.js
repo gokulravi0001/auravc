@@ -348,6 +348,48 @@ const disconnectCommand = {
   },
 };
 
+const autoplayCommand = {
+  data: new SlashCommandBuilder()
+    .setName('autoplay')
+    .setDescription('Toggle Autoplay to keep playing similar songs (never repeats the same song)')
+    .addStringOption((opt) =>
+      opt
+        .setName('mode')
+        .setDescription('Turn Autoplay on or off (leave blank to toggle)')
+        .addChoices(
+          { name: '♾️ On', value: 'on' },
+          { name: '➡️ Off', value: 'off' }
+        )
+    ),
+  async execute(interaction) {
+    const queue = await ensureActiveQueue(interaction);
+    if (!queue) return;
+
+    const choice = interaction.options.getString('mode');
+    const enable =
+      choice === 'on'
+        ? true
+        : choice === 'off'
+          ? false
+          : queue.repeatMode !== QueueRepeatMode.AUTOPLAY;
+
+    queue.setRepeatMode(enable ? QueueRepeatMode.AUTOPLAY : QueueRepeatMode.OFF);
+    await refreshNowPlayingMessage(queue);
+
+    return interaction.reply({
+      embeds: [
+        createInfoEmbed(
+          enable ? '♾️ Autoplay Enabled' : '➡️ Autoplay Disabled',
+          enable
+            ? `After **${queue.currentTrack.title}** finishes, I'll automatically play similar songs without repeating.`
+            : 'Autoplay has been turned off.',
+          COLORS.PRIMARY
+        ),
+      ],
+    });
+  },
+};
+
 module.exports = [
   connectCommand,
   disconnectCommand,
@@ -356,6 +398,7 @@ module.exports = [
   stopCommand,
   previousCommand,
   loopCommand,
+  autoplayCommand,
   shuffleCommand,
   seekCommand,
 ];

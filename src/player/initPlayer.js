@@ -100,6 +100,7 @@ async function initPlayer(client) {
 
   // Stream Spotify tracks via buffered JioSaavn 320kbps first for accurate studio audio,
   // falling back to SoundCloud / YouTube bridge only when not in catalog.
+  const saavnExtractor = player.extractors.store.get(SaavnExtractor.identifier);
   const spExtractor = player.extractors.store.get(SpotifyExtractor.identifier);
   if (spExtractor) {
     spExtractor._stream = async (_url, info) => {
@@ -112,11 +113,24 @@ async function initPlayer(client) {
       if (bridged?.result) return bridged.result;
       throw new Error(`Could not stream Spotify track "${info.title}"`);
     };
+
+    if (saavnExtractor) {
+      spExtractor.getRelatedTracks = (track, history) =>
+        saavnExtractor.getRelatedTracks(track, history);
+    }
   }
 
   // Wrap YoutubeExtractor stream extraction with a fast 5s timeout + buffered JioSaavn/SoundCloud fallback.
   const ytExtractor = player.extractors.store.get(YoutubeExtractor.identifier);
   const scExtractor = player.extractors.store.get(SoundCloudExtractor.identifier);
+  if (ytExtractor && saavnExtractor) {
+    const originalYtRelated = ytExtractor.getRelatedTracks.bind(ytExtractor);
+    ytExtractor.getRelatedTracks = async (track, history) => {
+      const studioRelated = await saavnExtractor.getRelatedTracks(track, history).catch(() => null);
+      if (studioRelated?.tracks?.length > 0) return studioRelated;
+      return originalYtRelated(track, history);
+    };
+  }
   if (ytExtractor && typeof ytExtractor._stream === 'function') {
     const originalStream = ytExtractor._stream.bind(ytExtractor);
     ytExtractor._stream = async (info) => {

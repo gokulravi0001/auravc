@@ -2,8 +2,11 @@ const { BaseExtractor, Track, QueryType, Util } = require('discord-player');
 const {
   searchSaavnTracks,
   fetchSaavnSongById,
+  fetchSaavnRecommendations,
+  normalizeTitleKey,
   resolveSaavnStream,
   openSaavnBufferedStream,
+  cleanTrackSearchQuery,
 } = require('../utils/saavnStream');
 
 const SAAVN_URL_REGEX = /^https?:\/\/(?:www\.)?jiosaavn\.com\/song\/([^/?#]+)\/([a-zA-Z0-9_-]+)/i;
@@ -113,18 +116,43 @@ class SaavnExtractor extends BaseExtractor {
   }
 
   async getRelatedTracks(track, history) {
-    const seen = new Set(
-      (history?.tracks?.toArray?.() || []).map((t) => t.url)
-    );
-    seen.add(track.url);
+    const historyTracks = history?.tracks?.toArray?.() || [];
+    const seenUrls = new Set(historyTracks.map((t) => t.url));
+    const seenTitles = new Set(historyTracks.map((t) => normalizeTitleKey(t.title)));
 
-    const artistQuery =
-      track.author && !/unknown/i.test(track.author) ? track.author.split(',')[0].trim() : '';
-    const items = await searchSaavnTracks(artistQuery || track.title, 10);
-    const filtered = items.filter((i) => !seen.has(i.url));
+    seenUrls.add(track.url);
+    seenTitles.add(normalizeTitleKey(track.title));
+
+    let seedId = track.metadata?.saavnId || null;
+    if (!seedId) {
+      const seedQuery = cleanTrackSearchQuery(track.title, track.author);
+      const matches = await searchSaavnTracks(seedQuery, 2);
+      seedId = matches[0]?.id || null;
+    }
+
+    let candidates = seedId ? await fetchSaavnRecommendations(seedId) : [];
+
+    // Fallback to artist search if recommendation list has no unseen songs
+    const filterUnseen = (list) =>
+      list.filter((item) => {
+        const key = normalizeTitleKey(item.title);
+        if (seenUrls.has(item.url) || (key && seenTitles.has(key))) return false;
+        seenUrls.add(item.url);
+        if (key) seenTitles.add(key);
+        return true;
+      });
+
+    let fresh = filterUnseen(candidates);
+    if (fresh.length === 0) {
+      const artistQuery =
+        track.author && !/unknown/i.test(track.author) ? track.author.split(',')[0].trim() : '';
+      const byArtist = await searchSaavnTracks(artistQuery || cleanTrackSearchQuery(track.title, ''), 12);
+      fresh = filterUnseen(byArtist);
+    }
+
     return this.createResponse(
       null,
-      filtered.map((item) => this.buildTrack(item, track.requestedBy))
+      fresh.map((item) => this.buildTrack(item, track.requestedBy))
     );
   }
 }
