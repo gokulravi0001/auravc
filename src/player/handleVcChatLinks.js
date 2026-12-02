@@ -2,6 +2,7 @@ const { useMainPlayer } = require('discord-player');
 const { getQueueNodeOptions } = require('./initPlayer');
 const { refreshNowPlayingMessage } = require('./handleButtons');
 const { createQueuedEmbed, createErrorEmbed } = require('../utils/embeds');
+const { resolvePlayableInput } = require('../utils/resolveQuery');
 
 const MUSIC_URL_REGEX =
   /https?:\/\/(?:www\.|m\.|music\.|open\.)?(?:youtube\.com|youtu\.be|spotify\.com|spotify\.link|soundcloud\.com|music\.apple\.com|vimeo\.com)\/[^\s<>()]+|https?:\/\/[^\s<>()]+\.(?:mp3|wav|ogg|flac|m4a)(?:\?[^\s<>()]*)?/i;
@@ -36,7 +37,8 @@ async function handleVcChatMessage(message) {
   await message.react('⏳').catch(() => {});
 
   try {
-    const { track, searchResult, queue } = await player.play(memberVc, url, {
+    const resolvedInput = await resolvePlayableInput(player, url, message.author);
+    const { track, searchResult, queue } = await player.play(memberVc, resolvedInput, {
       requestedBy: message.author,
       nodeOptions: getQueueNodeOptions(message.channel),
     });

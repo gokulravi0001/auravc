@@ -4,6 +4,7 @@ const { createQueuedEmbed, createErrorEmbed } = require('../utils/embeds');
 const { ensureVoiceChannel } = require('../utils/voiceChecks');
 const { getQueueNodeOptions } = require('../player/initPlayer');
 const { refreshNowPlayingMessage } = require('../player/handleButtons');
+const { resolvePlayableInput } = require('../utils/resolveQuery');
 
 const playCommand = {
   data: new SlashCommandBuilder()
@@ -54,7 +55,8 @@ const playCommand = {
     const player = useMainPlayer();
 
     try {
-      const { track, searchResult, queue } = await player.play(voiceChannel, query, {
+      const resolvedInput = await resolvePlayableInput(player, query, interaction.user);
+      const { track, searchResult, queue } = await player.play(voiceChannel, resolvedInput, {
         requestedBy: interaction.user,
         nodeOptions: getQueueNodeOptions(interaction.channel),
       });

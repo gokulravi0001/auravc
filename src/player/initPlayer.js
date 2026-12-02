@@ -3,7 +3,7 @@ if (ffmpegPath && !process.env.FFMPEG_PATH) {
   process.env.FFMPEG_PATH = ffmpegPath;
 }
 
-const { Player } = require('discord-player');
+const { Player, QueryType } = require('discord-player');
 const { DefaultExtractors } = require('@discord-player/extractor');
 const { YoutubeExtractor } = require('discord-player-youtubei');
 const {
@@ -62,6 +62,9 @@ async function initPlayer(client) {
   await player.extractors.loadMulti(DefaultExtractors);
 
   player.events.on('playerStart', async (queue, track) => {
+    console.log(
+      `[PlayerStart] "${track.title}" by ${track.author} (${track.source}, ${track.duration})`
+    );
     await cleanupNowPlayingMessage(queue);
 
     const channel = queue.metadata?.channel;
@@ -118,8 +121,30 @@ async function initPlayer(client) {
       .catch(() => {});
   });
 
-  player.events.on('playerError', (queue, error) => {
-    console.error(`[PlayerError] ${error.message}`);
+  player.events.on('playerError', async (queue, error, track) => {
+    console.error(`[PlayerError] (${track?.title || 'unknown'}): ${error.message}`);
+
+    // Automatic SoundCloud fallback if YouTube/Spotify stream extraction fails on cloud IP
+    if (track && track.source !== 'soundcloud' && !track.metadata?.isFallback) {
+      try {
+        const searchTerms = `${track.title} ${track.author && track.author !== 'Unknown Artist' ? track.author : ''}`.trim();
+        const fallback = await player.search(searchTerms, {
+          requestedBy: track.requestedBy,
+          searchEngine: QueryType.SOUNDCLOUD_SEARCH,
+        });
+
+        const altTrack = fallback.tracks.find((t) => t.durationMS > 30_000) || fallback.tracks[0];
+        if (altTrack) {
+          altTrack.metadata = { ...(altTrack.metadata || {}), isFallback: true };
+          console.log(`[StreamFallback] Retrying via SoundCloud: "${altTrack.title}" (${altTrack.duration})`);
+          queue.insertTrack(altTrack, 0);
+          return;
+        }
+      } catch (fbErr) {
+        console.error('[StreamFallback Error]', fbErr.message);
+      }
+    }
+
     const channel = queue.metadata?.channel;
     if (!channel) return;
 
