@@ -77,6 +77,13 @@ function createNowPlayingEmbed(queue, track) {
     ? `[${truncate(nextTrack.title, 30)}](${nextTrack.url})`
     : '_None_';
 
+  const autoplayLabel =
+    queue.repeatMode === QueueRepeatMode.AUTOPLAY ? '♾️ Autoplay On' : '♾️ Autoplay Off';
+  const loopLabel =
+    queue.repeatMode === QueueRepeatMode.AUTOPLAY
+      ? '➡️ Loop Off'
+      : getRepeatLabel(queue.repeatMode);
+
   const embed = new EmbedBuilder()
     .setColor(isPaused ? COLORS.PAUSED : COLORS.PRIMARY)
     .setAuthor({
@@ -90,11 +97,11 @@ function createNowPlayingEmbed(queue, track) {
         '',
         progress,
         '',
-        `🔊 \`${queue.node.volume}%\`  •  ${getRepeatLabel(queue.repeatMode)}  •  ⏭️ ${upNextText}`,
+        `${loopLabel}  •  ${autoplayLabel}  •  ⏭️ ${upNextText}`,
       ].join('\n')
     )
     .setFooter({
-      text: `${getSourceBadge(track)} • ${queue.tracks.size} in queue • Tap ❔ for commands`,
+      text: `${getSourceBadge(track)} • ${queue.tracks.size} in queue • ⬇️ Download • ❔ Commands`,
     });
 
   if (track.thumbnail) {
@@ -155,7 +162,7 @@ function createCommandsEmbed() {
         value: [
           '`/nowplaying` • `/queue [page]` • `/shuffle`',
           '`/remove <number>` • `/clear`',
-          '`/volume <1-150>` • `/loop <mode>` • `/filter <preset>`',
+          '`/loop <mode>` • `/filter <preset>`',
         ].join('\n'),
       },
       {
@@ -205,7 +212,11 @@ function createQueueEmbed(queue, page = 1, pageSize = 10) {
       .setTitle(`🎧 Music Queue (${tracks.length} upcoming)`)
       .setDescription(lines.join('\n'))
       .addFields(
-        { name: '🔊 Volume', value: `${queue.node.volume}%`, inline: true },
+        {
+          name: '♾️ Autoplay',
+          value: queue.repeatMode === QueueRepeatMode.AUTOPLAY ? 'On' : 'Off',
+          inline: true,
+        },
         { name: '🔁 Loop', value: getRepeatLabel(queue.repeatMode), inline: true },
         { name: '⏳ Total Time', value: `\`${queue.durationFormatted || '0:00'}\``, inline: true }
       )

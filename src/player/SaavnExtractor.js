@@ -47,7 +47,7 @@ class SaavnExtractor extends BaseExtractor {
   }
 
   buildTrack(item, requestedBy) {
-    return new Track(this.context.player, {
+    const track = new Track(this.context.player, {
       title: item.title,
       description: `${item.title} by ${item.author}`,
       author: item.author,
@@ -67,6 +67,8 @@ class SaavnExtractor extends BaseExtractor {
         return this.metadata;
       },
     });
+    track.extractor = this;
+    return track;
   }
 
   async handle(query, context) {
@@ -110,9 +112,16 @@ class SaavnExtractor extends BaseExtractor {
     throw new Error(`Could not stream "${info.title}" from studio catalog`);
   }
 
-  async getRelatedTracks(track) {
-    const items = await searchSaavnTracks(`${track.author} ${track.title}`, 5);
-    const filtered = items.filter((i) => i.url !== track.url);
+  async getRelatedTracks(track, history) {
+    const seen = new Set(
+      (history?.tracks?.toArray?.() || []).map((t) => t.url)
+    );
+    seen.add(track.url);
+
+    const artistQuery =
+      track.author && !/unknown/i.test(track.author) ? track.author.split(',')[0].trim() : '';
+    const items = await searchSaavnTracks(artistQuery || track.title, 10);
+    const filtered = items.filter((i) => !seen.has(i.url));
     return this.createResponse(
       null,
       filtered.map((item) => this.buildTrack(item, track.requestedBy))

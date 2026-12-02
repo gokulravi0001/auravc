@@ -1,4 +1,4 @@
-const { MessageFlags } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require('discord.js');
 const { QueueRepeatMode } = require('discord-player');
 const { CONTROL_IDS, createPlayerControls, createQueuePaginationRow } = require('../utils/controls');
 const {
@@ -10,12 +10,12 @@ const {
 } = require('../utils/embeds');
 const { ensureActiveQueue } = require('../utils/voiceChecks');
 const { cleanupNowPlayingMessage } = require('./initPlayer');
+const { resolveSaavnStream } = require('../utils/saavnStream');
 
 const LOOP_CYCLE = [
   QueueRepeatMode.OFF,
   QueueRepeatMode.TRACK,
   QueueRepeatMode.QUEUE,
-  QueueRepeatMode.AUTOPLAY,
 ];
 
 async function refreshNowPlayingMessage(queue) {
@@ -66,6 +66,46 @@ async function handleMusicButton(interaction) {
     });
   }
 
+  if (customId === CONTROL_IDS.DOWNLOAD) {
+    const queue = await ensureActiveQueue(interaction, { requireSameVC: false });
+    if (!queue) return;
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const track = queue.currentTrack;
+
+    let downloadUrl = track.metadata?.saavnStreamUrl || null;
+    let label = 'Download Audio (320kbps MP4)';
+
+    if (!downloadUrl) {
+      const saavn = await resolveSaavnStream(track.title, track.author).catch(() => null);
+      if (saavn?.url) {
+        downloadUrl = saavn.url;
+      } else {
+        downloadUrl = track.url;
+        label = 'Open Track Source Link';
+      }
+    }
+
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Link)
+        .setLabel(label)
+        .setEmoji('⬇️')
+        .setURL(downloadUrl)
+    );
+
+    return interaction.editReply({
+      embeds: [
+        createInfoEmbed(
+          '⬇️ Download Track',
+          `**${track.title}**\nby ${track.author || 'Unknown Artist'}`,
+          COLORS.PRIMARY
+        ),
+      ],
+      components: [row],
+    });
+  }
+
   // All playback controls require being in the same voice channel
   const queue = await ensureActiveQueue(interaction, { requireSameVC: true });
   if (!queue) return;
@@ -106,7 +146,20 @@ async function handleMusicButton(interaction) {
 
     case CONTROL_IDS.LOOP: {
       const currentIdx = LOOP_CYCLE.indexOf(queue.repeatMode);
-      const nextMode = LOOP_CYCLE[(currentIdx + 1) % LOOP_CYCLE.length];
+      const nextMode = currentIdx === -1 ? QueueRepeatMode.TRACK : LOOP_CYCLE[(currentIdx + 1) % LOOP_CYCLE.length];
+      queue.setRepeatMode(nextMode);
+      await interaction.update({
+        embeds: [createNowPlayingEmbed(queue, queue.currentTrack)],
+        components: createPlayerControls(queue),
+      });
+      return;
+    }
+
+    case CONTROL_IDS.AUTOPLAY: {
+      const nextMode =
+        queue.repeatMode === QueueRepeatMode.AUTOPLAY
+          ? QueueRepeatMode.OFF
+          : QueueRepeatMode.AUTOPLAY;
       queue.setRepeatMode(nextMode);
       await interaction.update({
         embeds: [createNowPlayingEmbed(queue, queue.currentTrack)],
@@ -127,26 +180,6 @@ async function handleMusicButton(interaction) {
           ),
         ],
       });
-    }
-
-    case CONTROL_IDS.VOL_DOWN: {
-      const nextVol = Math.max(0, queue.node.volume - 10);
-      queue.node.setVolume(nextVol);
-      await interaction.update({
-        embeds: [createNowPlayingEmbed(queue, queue.currentTrack)],
-        components: createPlayerControls(queue),
-      });
-      return;
-    }
-
-    case CONTROL_IDS.VOL_UP: {
-      const nextVol = Math.min(150, queue.node.volume + 10);
-      queue.node.setVolume(nextVol);
-      await interaction.update({
-        embeds: [createNowPlayingEmbed(queue, queue.currentTrack)],
-        components: createPlayerControls(queue),
-      });
-      return;
     }
 
     case CONTROL_IDS.SHUFFLE: {

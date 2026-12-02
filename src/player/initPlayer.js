@@ -16,18 +16,14 @@ const {
 const { createPlayerControls } = require('../utils/controls');
 const { resolveSaavnStream, openSaavnBufferedStream, cleanTrackSearchQuery } = require('../utils/saavnStream');
 
-const DEFAULT_VOLUME = Math.min(
-  150,
-  Math.max(1, Number.parseInt(process.env.DEFAULT_VOLUME || '80', 10) || 80)
-);
-
 function getQueueNodeOptions(channel) {
   return {
     metadata: {
       channel,
       nowPlayingMessage: null,
     },
-    volume: DEFAULT_VOLUME,
+    volume: 100,
+    disableVolume: true,
     selfDeaf: false,
     disableEqualizer: true,
     disableBiquad: true,

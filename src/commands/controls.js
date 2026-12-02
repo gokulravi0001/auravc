@@ -148,34 +148,6 @@ const previousCommand = {
   },
 };
 
-const volumeCommand = {
-  data: new SlashCommandBuilder()
-    .setName('volume')
-    .setDescription('Adjust playback volume (1-150%)')
-    .addIntegerOption((opt) =>
-      opt
-        .setName('level')
-        .setDescription('Volume percentage (1-150)')
-        .setRequired(true)
-        .setMinValue(1)
-        .setMaxValue(150)
-    ),
-  async execute(interaction) {
-    const queue = await ensureActiveQueue(interaction);
-    if (!queue) return;
-
-    const level = interaction.options.getInteger('level', true);
-    queue.node.setVolume(level);
-    await refreshNowPlayingMessage(queue);
-
-    return interaction.reply({
-      embeds: [
-        createInfoEmbed('🔊 Volume Updated', `Playback volume set to **${level}%**.`, COLORS.PRIMARY),
-      ],
-    });
-  },
-};
-
 const loopCommand = {
   data: new SlashCommandBuilder()
     .setName('loop')
@@ -383,7 +355,6 @@ module.exports = [
   skipCommand,
   stopCommand,
   previousCommand,
-  volumeCommand,
   loopCommand,
   shuffleCommand,
   seekCommand,

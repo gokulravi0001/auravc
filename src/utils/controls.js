@@ -7,8 +7,8 @@ const CONTROL_IDS = {
   SKIP: 'music_skip',
   LOOP: 'music_loop',
   STOP: 'music_stop',
-  VOL_DOWN: 'music_vol_down',
-  VOL_UP: 'music_vol_up',
+  AUTOPLAY: 'music_autoplay',
+  DOWNLOAD: 'music_download',
   SHUFFLE: 'music_shuffle',
   QUEUE: 'music_queue',
   COMMANDS: 'music_commands',
@@ -17,7 +17,9 @@ const CONTROL_IDS = {
 function createPlayerControls(queue) {
   const isPaused = queue.node.isPaused();
   const hasHistory = queue.history.previousTrack !== null;
-  const loopActive = queue.repeatMode !== QueueRepeatMode.OFF;
+  const loopActive =
+    queue.repeatMode === QueueRepeatMode.TRACK || queue.repeatMode === QueueRepeatMode.QUEUE;
+  const autoplayActive = queue.repeatMode === QueueRepeatMode.AUTOPLAY;
 
   // Compact icon-only rows stay aligned cleanly on both desktop and mobile
   const row1 = new ActionRowBuilder().addComponents(
@@ -46,12 +48,12 @@ function createPlayerControls(queue) {
 
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(CONTROL_IDS.VOL_DOWN)
-      .setEmoji('🔉')
-      .setStyle(ButtonStyle.Secondary),
+      .setCustomId(CONTROL_IDS.AUTOPLAY)
+      .setEmoji('♾️')
+      .setStyle(autoplayActive ? ButtonStyle.Success : ButtonStyle.Secondary),
     new ButtonBuilder()
-      .setCustomId(CONTROL_IDS.VOL_UP)
-      .setEmoji('🔊')
+      .setCustomId(CONTROL_IDS.DOWNLOAD)
+      .setEmoji('⬇️')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId(CONTROL_IDS.SHUFFLE)
