@@ -24,6 +24,7 @@ const { handleMusicButton } = require('./src/player/handleButtons');
 const { handleVcChatMessage } = require('./src/player/handleVcChatLinks');
 const { handleVoiceStateUpdate } = require('./src/jtc/handleJtc');
 const { createErrorEmbed } = require('./src/utils/embeds');
+const { disableMessageButtons } = require('./src/utils/voiceChecks');
 
 const {
   DISCORD_TOKEN,
@@ -104,11 +105,13 @@ async function registerSlashCommands(readyClient) {
   }
 }
 
+let activePlayer = null;
+
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(`Logged in as ${readyClient.user.tag}`);
 
   try {
-    await initPlayer(client);
+    activePlayer = await initPlayer(client);
     console.log('Music player & extractors initialized (YouTube, Spotify, SoundCloud, Apple Music, Direct Links).');
     await registerSlashCommands(readyClient);
   } catch (err) {
@@ -202,5 +205,24 @@ if (pingTarget) {
     fetch(pingUrl).catch(() => {});
   }, 10 * 60 * 1000).unref();
 }
+
+async function handleShutdown(signal) {
+  console.log(`[Shutdown] Received ${signal}, disabling active player cards...`);
+  try {
+    if (activePlayer?.queues?.cache) {
+      await Promise.allSettled(
+        Array.from(activePlayer.queues.cache.values()).map((q) =>
+          disableMessageButtons(q.metadata?.nowPlayingMessage)
+        )
+      );
+    }
+  } catch {
+    // Ignore shutdown cleanup errors
+  }
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => handleShutdown('SIGTERM'));
+process.on('SIGINT', () => handleShutdown('SIGINT'));
 
 client.login(DISCORD_TOKEN);
