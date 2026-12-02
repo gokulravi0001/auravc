@@ -76,7 +76,6 @@ async function ensureActiveQueue(interaction, { requireSameVC = true } = {}) {
   const queue = useQueue(interaction.guildId);
   if (!queue || !queue.currentTrack) {
     if (interaction.isButton?.() && interaction.message) {
-      await disableMessageButtons(interaction.message);
       await interaction.reply({
         embeds: [
           createInfoEmbed(
@@ -87,6 +86,7 @@ async function ensureActiveQueue(interaction, { requireSameVC = true } = {}) {
         ],
         flags: MessageFlags.Ephemeral,
       });
+      await disableMessageButtons(interaction.message);
       return null;
     }
 
