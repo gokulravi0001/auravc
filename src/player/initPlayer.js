@@ -31,10 +31,9 @@ function getQueueNodeOptions(channel) {
     disableResampler: true,
     disableReverb: true,
     disableSeeker: true,
-    leaveOnEmpty: true,
-    leaveOnEmptyCooldown: 60_000,
-    leaveOnEnd: true,
-    leaveOnEndCooldown: 120_000,
+    leaveOnEmpty: false,
+    leaveOnEnd: false,
+    leaveOnStop: false,
     bufferingTimeout: 20_000,
   };
 }
@@ -217,24 +216,6 @@ async function initPlayer(client) {
 
   player.events.on('disconnect', async (queue) => {
     await cleanupNowPlayingMessage(queue);
-  });
-
-  player.events.on('emptyChannel', async (queue) => {
-    await cleanupNowPlayingMessage(queue);
-    const channel = queue.metadata?.channel;
-    if (!channel) return;
-
-    await channel
-      .send({
-        embeds: [
-          createInfoEmbed(
-            '👋 Left Voice Channel',
-            'Everyone left the voice channel, so I disconnected to save resources.',
-            COLORS.INFO
-          ),
-        ],
-      })
-      .catch(() => {});
   });
 
   player.events.on('playerError', (queue, error, track) => {

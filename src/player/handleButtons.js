@@ -170,7 +170,7 @@ async function handleMusicButton(interaction) {
 
     case CONTROL_IDS.STOP: {
       await cleanupNowPlayingMessage(queue);
-      queue.delete();
+      queue.node.stop(false);
       return interaction.reply({
         embeds: [
           createInfoEmbed(

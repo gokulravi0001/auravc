@@ -103,19 +103,19 @@ const skipCommand = {
 const stopCommand = {
   data: new SlashCommandBuilder()
     .setName('stop')
-    .setDescription('Stop playback, clear the queue, and disconnect'),
+    .setDescription('Stop playback and clear the queue (stays in voice channel)'),
   async execute(interaction) {
     const queue = await ensureActiveQueue(interaction);
     if (!queue) return;
 
     await cleanupNowPlayingMessage(queue);
-    queue.delete();
+    queue.node.stop(false);
 
     return interaction.reply({
       embeds: [
         createInfoEmbed(
           '⏹️ Playback Stopped',
-          'Cleared the queue and disconnected from the voice channel.',
+          'Stopped playback and cleared the queue. Use `/disconnect` when you want me to leave.',
           COLORS.PRIMARY
         ),
       ],
