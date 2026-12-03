@@ -39,6 +39,13 @@ async function handleVcChatMessage(message) {
 
   try {
     setActiveVc(message.guild.id, memberVc.id, message.channel.id);
+    const existingQueue = player.nodes.get(message.guild.id);
+    if (existingQueue && !existingQueue.deleted) {
+      existingQueue.metadata = {
+        ...(existingQueue.metadata || {}),
+        channel: message.channel,
+      };
+    }
     const resolvedInput = await resolvePlayableInput(player, url, message.author);
     const { track, searchResult, queue } = await player.play(memberVc, resolvedInput, {
       requestedBy: message.author,

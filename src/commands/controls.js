@@ -291,9 +291,16 @@ const connectCommand = {
     }
 
     const player = useMainPlayer();
+    const existing = useQueue(interaction.guildId);
     const queue =
-      useQueue(interaction.guildId) ||
-      player.queues.create(interaction.guild, getQueueNodeOptions(interaction.channel));
+      existing && !existing.deleted
+        ? existing
+        : player.queues.create(interaction.guild, getQueueNodeOptions(interaction.channel));
+
+    queue.metadata = {
+      ...(queue.metadata || {}),
+      channel: interaction.channel,
+    };
 
     setActiveVc(interaction.guildId, voiceChannel.id, interaction.channelId);
 

@@ -189,17 +189,32 @@ async function initPlayer(client) {
     );
     await cleanupNowPlayingMessage(queue);
 
-    const channel = queue.metadata?.channel;
+    let channel = queue.metadata?.channel || queue.channel;
     if (!channel) return;
 
+    const payload = {
+      embeds: [createNowPlayingEmbed(queue, track)],
+      components: createPlayerControls(queue),
+    };
+
     try {
-      const msg = await channel.send({
-        embeds: [createNowPlayingEmbed(queue, track)],
-        components: createPlayerControls(queue),
-      });
-      queue.metadata.nowPlayingMessage = msg;
+      const msg = await channel.send(payload);
+      queue.metadata = { ...(queue.metadata || {}), channel, nowPlayingMessage: msg };
     } catch (err) {
-      console.error('[PlayerStart Send Error]', err.message);
+      console.error(`[PlayerStart Send Error] (${channel.id}):`, err.message);
+      // Fall back to the voice channel's built-in text chat if the original text channel blocks embeds/messages
+      if (queue.channel && queue.channel.id !== channel.id) {
+        try {
+          const fallbackMsg = await queue.channel.send(payload);
+          queue.metadata = {
+            ...(queue.metadata || {}),
+            channel: queue.channel,
+            nowPlayingMessage: fallbackMsg,
+          };
+        } catch (fallbackErr) {
+          console.error('[PlayerStart Fallback Send Error]', fallbackErr.message);
+        }
+      }
     }
   });
 

@@ -99,6 +99,12 @@ const playCommand = {
       });
 
       setActiveVc(interaction.guildId, voiceChannel.id, interaction.channelId);
+      if (existingQueue && !existingQueue.deleted) {
+        existingQueue.metadata = {
+          ...(existingQueue.metadata || {}),
+          channel: interaction.channel,
+        };
+      }
 
       const { track, queue } = await player.play(voiceChannel, searchResult, {
         requestedBy: interaction.user,

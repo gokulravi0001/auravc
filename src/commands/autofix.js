@@ -13,8 +13,9 @@ const { searchSaavnTracks } = require('../utils/saavnStream');
 const { fetchSpotifyFallbackSearch } = require('../utils/resolveQuery');
 const { getActiveVc, setActiveVc, removeActiveVc } = require('../utils/vcStore');
 const { getGuildJtc, removeGuildJtc, removeTempChannel } = require('../utils/jtcStore');
-const { getQueueNodeOptions } = require('../player/initPlayer');
-const { COLORS } = require('../utils/embeds');
+const { getQueueNodeOptions, cleanupNowPlayingMessage } = require('../player/initPlayer');
+const { createNowPlayingEmbed, COLORS } = require('../utils/embeds');
+const { createPlayerControls } = require('../utils/controls');
 
 const REQUIRED_PERMS = [
   { flag: PermissionFlagsBits.Connect, name: 'Connect' },
@@ -180,8 +181,47 @@ const autofixCommand = {
         guild.members.me?.voice?.channel ||
         guild.voiceStates.cache.get(client.user.id)?.channel ||
         null;
+
+      if (activeVcAfter && guild.members.me?.voice && !guild.members.me.voice.selfDeaf) {
+        await guild.members.me.voice.setDeaf(true).catch(() => {});
+        fixes.push('Set bot voice state to deafened');
+      }
+
+      // Repair missing or misrouted Now Playing embed channel
+      const activeQueue = useQueue(guild.id);
+      if (activeQueue && !activeQueue.deleted) {
+        const boundId = activeQueue.metadata?.channel?.id;
+        if (boundId !== interaction.channelId) {
+          activeQueue.metadata = {
+            ...(activeQueue.metadata || {}),
+            channel: interaction.channel,
+          };
+          if (activeVcAfter) {
+            setActiveVc(guild.id, activeVcAfter.id, interaction.channelId);
+          }
+          fixes.push(`Re-bound Now Playing embeds to <#${interaction.channelId}>`);
+        }
+
+        if (activeQueue.currentTrack) {
+          const existingMsg = activeQueue.metadata?.nowPlayingMessage;
+          if (!existingMsg || existingMsg.channelId !== interaction.channelId) {
+            await cleanupNowPlayingMessage(activeQueue);
+            const npMsg = await interaction.channel
+              .send({
+                embeds: [createNowPlayingEmbed(activeQueue, activeQueue.currentTrack)],
+                components: createPlayerControls(activeQueue),
+              })
+              .catch(() => null);
+            if (npMsg) {
+              activeQueue.metadata.nowPlayingMessage = npMsg;
+              fixes.push(`Restored active Now Playing embed in <#${interaction.channelId}>`);
+            }
+          }
+        }
+      }
+
       checks.push(
-        `✅ **24/7 VC & Queue**: ${activeVcAfter ? `Connected to **${activeVcAfter.name}**` : 'Idle (not in VC)'} • ${queue?.currentTrack ? `Playing "${queue.currentTrack.title.slice(0, 30)}"` : 'No active track'}`
+        `✅ **24/7 VC & Queue**: ${activeVcAfter ? `Connected to **${activeVcAfter.name}**` : 'Idle (not in VC)'} • ${activeQueue?.currentTrack ? `Playing "${activeQueue.currentTrack.title.slice(0, 30)}"` : 'No active track'}`
       );
     } catch (err) {
       checks.push(`⚠️ **24/7 VC & Queue**: \`${err.message?.slice(0, 100)}\``);
@@ -222,15 +262,27 @@ const autofixCommand = {
       checks.push(`⚠️ **Join-to-Create**: \`${err.message?.slice(0, 100)}\``);
     }
 
-    // 7. Bot Permissions Audit
+    // 7. Bot & Channel Permissions Audit (including EmbedLinks in this channel)
     const me = guild.members.me;
     const missingPerms = REQUIRED_PERMS.filter((p) => !me?.permissions?.has(p.flag)).map(
       (p) => p.name
     );
-    if (missingPerms.length === 0) {
-      checks.push('✅ **Permissions**: All required Voice, Message, & Channel permissions granted');
+    const channelPerms = interaction.channel?.permissionsFor(me);
+    const missingChannelPerms = [
+      { flag: PermissionFlagsBits.ViewChannel, name: 'View Channel' },
+      { flag: PermissionFlagsBits.SendMessages, name: 'Send Messages' },
+      { flag: PermissionFlagsBits.EmbedLinks, name: 'Embed Links' },
+    ]
+      .filter((p) => channelPerms && !channelPerms.has(p.flag))
+      .map((p) => p.name);
+
+    if (missingPerms.length === 0 && missingChannelPerms.length === 0) {
+      checks.push('✅ **Permissions**: Server & channel permissions OK (`SendMessages`, `EmbedLinks`, Voice)');
     } else {
-      checks.push(`⚠️ **Permissions**: Missing \`${missingPerms.join(', ')}\``);
+      const parts = [];
+      if (missingPerms.length) parts.push(`Server: \`${missingPerms.join(', ')}\``);
+      if (missingChannelPerms.length) parts.push(`This Channel: \`${missingChannelPerms.join(', ')}\``);
+      checks.push(`⚠️ **Permissions**: Missing ${parts.join(' • ')}`);
     }
 
     // 8. Runtime Health
