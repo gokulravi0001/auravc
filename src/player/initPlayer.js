@@ -55,7 +55,7 @@ async function cleanupNowPlayingMessage(queue) {
  */
 async function initPlayer(client) {
   const player = new Player(client, {
-    skipFFmpeg: false,
+    skipFFmpeg: true,
     connectionTimeout: 15_000,
     probeTimeout: 5_000,
     lagMonitor: 60_000,

@@ -29,6 +29,7 @@ const {
   setActiveVc,
   removeActiveVc,
 } = require('./src/utils/vcStore');
+const { isVcBanned } = require('./src/utils/vcModStore');
 
 const {
   DISCORD_TOKEN,
@@ -210,6 +211,18 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
           setTimeout(() => rejoinSavedVc(guildId), 2500).unref();
         }
       }
+    }
+
+    // Enforce VC bans immediately when a banned user joins or switches voice channels
+    if (
+      newState.channelId &&
+      newState.channelId !== oldState.channelId &&
+      newState.member &&
+      !newState.member.user.bot &&
+      isVcBanned(newState.guild.id, newState.id, newState.channelId)
+    ) {
+      await newState.disconnect('User is VC-banned').catch(() => {});
+      return;
     }
 
     await handleVoiceStateUpdate(oldState, newState);

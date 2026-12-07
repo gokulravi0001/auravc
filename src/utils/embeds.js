@@ -167,7 +167,11 @@ function createCommandsEmbed() {
       },
       {
         name: '🎙️ Server & Admin',
-        value: '`/jtc set` • `/jtc status` • `/jtc disable` • `/setpfp` • `/autofix`',
+        value: [
+          '`/jtc set` • `/jtc status` • `/jtc disable` • `/setpfp` • `/autofix`',
+          '`/vc move` • `/vc disconnect` • `/vc flight` • `/flight`',
+          '`/vc ban` • `/vc unban` • `/vc timeout`',
+        ].join('\n'),
       }
     )
     .setFooter({ text: 'Use the icon buttons under Now Playing for instant control' });

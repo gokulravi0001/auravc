@@ -6,6 +6,7 @@ const jtcCommands = require('./jtc');
 const setPfpCommands = require('./setpfp');
 const autofixCommands = require('./autofix');
 const musicCommands = require('./music');
+const vcAdminCommands = require('./vcAdmin');
 
 const rawCommands = [
   ...playCommands,
@@ -15,6 +16,7 @@ const rawCommands = [
   ...setPfpCommands,
   ...autofixCommands,
   ...musicCommands,
+  ...vcAdminCommands,
 ];
 
 // Deduplicate by slash command name

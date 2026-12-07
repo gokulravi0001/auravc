@@ -74,7 +74,36 @@ async function ensureVoiceChannel(interaction, queue = null) {
  */
 async function ensureActiveQueue(interaction, { requireSameVC = true } = {}) {
   const queue = useQueue(interaction.guildId);
-  if (!queue || !queue.currentTrack) {
+
+  // If queue exists and still has queued tracks (e.g. transitioning between songs),
+  // never mark the player card expired.
+  if (queue && !queue.deleted && !queue.currentTrack) {
+    const transitioning =
+      queue.tracks.size > 0 || queue.node.isPlaying() || queue.repeatMode !== 0;
+
+    if (transitioning) {
+      if (
+        interaction.customId === 'music_queue' ||
+        interaction.customId?.startsWith('queue_page_')
+      ) {
+        return queue;
+      }
+
+      await interaction.reply({
+        embeds: [
+          createInfoEmbed(
+            '⏳ Loading Next Track',
+            'Switching to the next song in the queue — try again in a second!',
+            COLORS.INFO
+          ),
+        ],
+        flags: MessageFlags.Ephemeral,
+      });
+      return null;
+    }
+  }
+
+  if (!queue || queue.deleted || !queue.currentTrack) {
     if (interaction.isButton?.() && interaction.message) {
       await interaction.reply({
         embeds: [

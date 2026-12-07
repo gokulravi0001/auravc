@@ -1,4 +1,7 @@
-const { PassThrough, Readable } = require('node:stream');
+const { PassThrough } = require('node:stream');
+const { spawn } = require('node:child_process');
+const ffmpegPath = require('ffmpeg-static');
+const { StreamType } = require('discord-player');
 const CryptoJS = require('crypto-js');
 
 const SAAVN_DES_KEY = '38346591';
@@ -155,31 +158,64 @@ async function resolveSaavnStream(title, author) {
 }
 
 /**
- * Streams a JioSaavn MP4 URL through a 4MB RAM buffer to avoid FFmpeg HTTP stalls.
+ * Transcodes a JioSaavn MP4 URL directly to low-CPU 96kbps Ogg/Opus via C FFmpeg
+ * into a 1MB RAM buffer (~60s of Opus packets), bypassing JS PCM/Opus encoding overhead.
  */
 async function openSaavnBufferedStream(url) {
-  const controller = new AbortController();
-  const res = await fetch(url, { signal: controller.signal });
-  if (!res.ok || !res.body) {
-    throw new Error(`JioSaavn stream HTTP ${res.status}`);
-  }
+  const ff = spawn(
+    ffmpegPath || 'ffmpeg',
+    [
+      '-reconnect', '1',
+      '-reconnect_streamed', '1',
+      '-reconnect_delay_max', '5',
+      '-i', url,
+      '-vn',
+      '-c:a', 'libopus',
+      '-b:a', '96k',
+      '-vbr', 'on',
+      '-compression_level', '5',
+      '-application', 'audio',
+      '-frame_duration', '20',
+      '-ar', '48000',
+      '-ac', '2',
+      '-f', 'ogg',
+      'pipe:1',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
 
-  const bufferStream = new PassThrough({ highWaterMark: 4 * 1024 * 1024 });
-  const sourceStream = Readable.fromWeb(res.body);
+  const opusBuffer = new PassThrough({ highWaterMark: 1024 * 1024 });
 
-  sourceStream.on('error', (err) => {
-    if (err.name !== 'AbortError') {
-      bufferStream.destroy(err);
+  const cleanup = () => {
+    if (!ff.killed) {
+      ff.kill('SIGKILL');
+    }
+  };
+
+  ff.stderr.on('data', (chunk) => {
+    const line = chunk.toString();
+    if (line.toLowerCase().includes('error')) {
+      console.error('[FFmpeg Opus Error]', line.trim().slice(0, 200));
     }
   });
 
-  bufferStream.on('close', () => {
-    controller.abort();
-    sourceStream.destroy();
+  ff.on('error', (err) => {
+    opusBuffer.destroy(err);
   });
 
-  sourceStream.pipe(bufferStream);
-  return bufferStream;
+  ff.stdout.on('error', (err) => {
+    opusBuffer.destroy(err);
+  });
+
+  opusBuffer.on('close', cleanup);
+  opusBuffer.on('error', cleanup);
+
+  ff.stdout.pipe(opusBuffer);
+
+  return {
+    stream: opusBuffer,
+    $fmt: StreamType.OggOpus,
+  };
 }
 
 module.exports = {
