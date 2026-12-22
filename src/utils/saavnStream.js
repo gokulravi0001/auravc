@@ -1,10 +1,12 @@
-const { PassThrough } = require('node:stream');
+const { PassThrough, Readable } = require('node:stream');
 const { spawn } = require('node:child_process');
 const ffmpegPath = require('ffmpeg-static');
 const { StreamType } = require('discord-player');
 const CryptoJS = require('crypto-js');
 
 const SAAVN_DES_KEY = '38346591';
+const WORKING_URL_CACHE = new Map();
+const URL_CACHE_TTL_MS = 15 * 60_000;
 
 function decodeHtmlEntities(str) {
   return String(str || '')
@@ -23,6 +25,63 @@ function decryptSaavnMediaUrl(encryptedUrl) {
     { mode: CryptoJS.mode.ECB, padding: CryptoJS.pad.Pkcs7 }
   );
   return decrypted.toString(CryptoJS.enc.Utf8).replace(/_96\.mp4$/, '_320.mp4');
+}
+
+function buildBitrateCandidates(url) {
+  if (!url || !/\.mp4(?:$|\?)/i.test(url)) return [url].filter(Boolean);
+  const base320 = url.replace(/_(?:96|160|320)\.mp4/i, '_320.mp4');
+  const base160 = url.replace(/_(?:96|160|320)\.mp4/i, '_160.mp4');
+  const base96 = url.replace(/_(?:96|160|320)\.mp4/i, '_96.mp4');
+  return Array.from(new Set([base320, base160, base96]));
+}
+
+async function probeMediaUrl(url) {
+  if (!url) return false;
+  try {
+    const head = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(3500) });
+    if (head.ok) return true;
+    if (head.status !== 403 && head.status !== 405) return false;
+  } catch {
+    // Fall through to byte-range GET
+  }
+
+  try {
+    const rangeRes = await fetch(url, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-1' },
+      signal: AbortSignal.timeout(3500),
+    });
+    rangeRes.body?.cancel?.().catch(() => {});
+    return rangeRes.ok || rangeRes.status === 206;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveWorkingMediaUrl(url) {
+  if (!url) return null;
+
+  const cached = WORKING_URL_CACHE.get(url);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.resolved;
+  }
+
+  const candidates = buildBitrateCandidates(url);
+  for (const candidate of candidates) {
+    if (await probeMediaUrl(candidate)) {
+      WORKING_URL_CACHE.set(url, {
+        resolved: candidate,
+        expiresAt: Date.now() + URL_CACHE_TTL_MS,
+      });
+      if (WORKING_URL_CACHE.size > 500) {
+        const firstKey = WORKING_URL_CACHE.keys().next().value;
+        if (firstKey) WORKING_URL_CACHE.delete(firstKey);
+      }
+      return candidate;
+    }
+  }
+
+  return null;
 }
 
 function cleanTrackSearchQuery(title, author) {
@@ -137,18 +196,18 @@ function normalizeTitleKey(title) {
 }
 
 /**
- * Resolves a single matching JioSaavn 320kbps MP4 stream for a track title/author.
+ * Resolves a single matching JioSaavn stream URL (320 -> 160 -> 96kbps) for a track title/author.
  */
 async function resolveSaavnStream(title, author) {
   const query = cleanTrackSearchQuery(title, author);
   if (!query) return null;
 
-  const tracks = await searchSaavnTracks(query, 3);
+  const tracks = await searchSaavnTracks(query, 4);
   for (const item of tracks) {
-    const head = await fetch(item.streamUrl, { method: 'HEAD', signal: AbortSignal.timeout(4000) }).catch(() => null);
-    if (head?.ok) {
+    const workingUrl = await resolveWorkingMediaUrl(item.streamUrl);
+    if (workingUrl) {
       return {
-        url: item.streamUrl,
+        url: workingUrl,
         title: item.title,
         durationSec: item.durationSec,
       };
@@ -158,53 +217,114 @@ async function resolveSaavnStream(title, author) {
 }
 
 /**
- * Transcodes a JioSaavn MP4 URL directly to low-CPU 96kbps Ogg/Opus via C FFmpeg
- * into a 1MB RAM buffer (~60s of Opus packets), bypassing JS PCM/Opus encoding overhead.
+ * Transcodes any URL or Readable audio stream to crisp, low-CPU 96kbps Ogg/Opus via C FFmpeg
+ * into a 512KB RAM buffer (~40s of Opus packets), bypassing JS Opus encoding overhead.
+ * Waits for the initial Ogg/Opus header & audio bytes so broken URLs fail fast and trigger fallbacks.
  */
-async function openSaavnBufferedStream(url) {
-  const ff = spawn(
-    ffmpegPath || 'ffmpeg',
-    [
+async function openBufferedOggStream(input, { seekSec = 0, headers = null } = {}) {
+  let target = input;
+  const isUrlInput = typeof input === 'string';
+
+  if (isUrlInput) {
+    if (/saavncdn\.com/i.test(input)) {
+      const workingUrl = await resolveWorkingMediaUrl(input);
+      if (!workingUrl) {
+        throw new Error('Audio stream URL is unavailable on CDN');
+      }
+      target = workingUrl;
+    }
+  } else if (!(input instanceof Readable)) {
+    throw new Error('Unsupported audio stream input');
+  }
+
+  const args = [];
+  const isHttp = isUrlInput && /^https?:\/\//i.test(target);
+  if (isHttp) {
+    args.push(
       '-reconnect', '1',
       '-reconnect_streamed', '1',
+      '-reconnect_on_network_error', '1',
       '-reconnect_delay_max', '5',
-      '-i', url,
-      '-vn',
-      '-c:a', 'libopus',
-      '-b:a', '96k',
-      '-vbr', 'on',
-      '-compression_level', '5',
-      '-application', 'audio',
-      '-frame_duration', '20',
-      '-ar', '48000',
-      '-ac', '2',
-      '-f', 'ogg',
-      'pipe:1',
-    ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
+      '-rw_timeout', '10000000'
+    );
+    if (headers && typeof headers === 'object') {
+      const headerStr = Object.entries(headers)
+        .filter(([, v]) => Boolean(v))
+        .map(([k, v]) => `${k}: ${v}`)
+        .join('\r\n');
+      if (headerStr) {
+        args.push('-headers', headerStr);
+      }
+    }
+  }
+
+  const safeSeek = Number.isFinite(seekSec) && seekSec > 0 ? Math.floor(seekSec * 1000) / 1000 : 0;
+  if (safeSeek > 0 && isUrlInput) {
+    args.push('-ss', String(safeSeek));
+  }
+
+  args.push('-i', isUrlInput ? target : 'pipe:0');
+  if (safeSeek > 0 && !isUrlInput) {
+    args.push('-ss', String(safeSeek));
+  }
+
+  args.push(
+    '-vn',
+    '-sn',
+    '-dn',
+    '-c:a', 'libopus',
+    '-b:a', '96k',
+    '-vbr', 'constrained',
+    '-compression_level', '2',
+    '-application', 'audio',
+    '-frame_duration', '20',
+    '-ar', '48000',
+    '-ac', '2',
+    '-f', 'ogg',
+    'pipe:1'
   );
 
-  const opusBuffer = new PassThrough({ highWaterMark: 1024 * 1024 });
-
-  const cleanup = () => {
-    if (!ff.killed) {
-      ff.kill('SIGKILL');
-    }
-  };
-
-  ff.stderr.on('data', (chunk) => {
-    const line = chunk.toString();
-    if (line.toLowerCase().includes('error')) {
-      console.error('[FFmpeg Opus Error]', line.trim().slice(0, 200));
-    }
+  const ff = spawn(ffmpegPath || 'ffmpeg', args, {
+    stdio: [isUrlInput ? 'ignore' : 'pipe', 'pipe', 'pipe'],
   });
 
-  ff.on('error', (err) => {
-    opusBuffer.destroy(err);
+  const opusBuffer = new PassThrough({ highWaterMark: 512 * 1024 });
+  let lastStderr = '';
+  let bytesSeen = 0;
+  let cleanedUp = false;
+
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    try {
+      if (!isUrlInput && typeof input.destroy === 'function' && !input.destroyed) {
+        input.destroy();
+      }
+    } catch {}
+    try {
+      if (!ff.killed) ff.kill('SIGKILL');
+    } catch {}
+  };
+
+  if (!isUrlInput) {
+    ff.stdin.on('error', () => {});
+    input.on('error', (err) => {
+      if (!opusBuffer.destroyed) opusBuffer.destroy(err);
+      cleanup();
+    });
+    input.pipe(ff.stdin);
+  }
+
+  ff.stderr.on('data', (chunk) => {
+    const line = chunk.toString().trim();
+    if (line) lastStderr = line.slice(-220);
+    if (line.toLowerCase().includes('error')) {
+      console.error('[FFmpeg Opus Error]', line.slice(0, 200));
+    }
   });
 
   ff.stdout.on('error', (err) => {
-    opusBuffer.destroy(err);
+    if (!opusBuffer.destroyed) opusBuffer.destroy(err);
   });
 
   opusBuffer.on('close', cleanup);
@@ -212,10 +332,71 @@ async function openSaavnBufferedStream(url) {
 
   ff.stdout.pipe(opusBuffer);
 
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const finishOk = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      detach();
+      resolve();
+    };
+    const finishErr = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      detach();
+      cleanup();
+      if (!opusBuffer.destroyed) opusBuffer.destroy();
+      reject(err);
+    };
+
+    const timer = setTimeout(() => {
+      finishErr(new Error('Audio stream startup timed out (8s)'));
+    }, 8000);
+    timer.unref();
+
+    const onStdoutData = (chunk) => {
+      bytesSeen += chunk.length;
+      if (bytesSeen >= 4096) {
+        finishOk();
+      }
+    };
+    const onStdoutEnd = () => {
+      if (bytesSeen > 0) finishOk();
+      else finishErr(new Error(lastStderr || 'Audio stream closed with no output'));
+    };
+    const onProcessError = (err) => finishErr(err);
+    const onProcessClose = (code) => {
+      if (code === 0 && bytesSeen > 0) finishOk();
+      else finishErr(new Error(lastStderr || `FFmpeg exited with code ${code}`));
+    };
+
+    const detach = () => {
+      ff.stdout.off('data', onStdoutData);
+      ff.stdout.off('end', onStdoutEnd);
+      ff.off('error', onProcessError);
+      ff.off('close', onProcessClose);
+    };
+
+    ff.stdout.on('data', onStdoutData);
+    ff.stdout.once('end', onStdoutEnd);
+    ff.once('error', onProcessError);
+    ff.once('close', onProcessClose);
+  });
+
+  ff.on('error', (err) => {
+    if (!opusBuffer.destroyed) opusBuffer.destroy(err);
+  });
+
   return {
     stream: opusBuffer,
     $fmt: StreamType.OggOpus,
   };
+}
+
+async function openSaavnBufferedStream(url, options = {}) {
+  return openBufferedOggStream(url, options);
 }
 
 module.exports = {
@@ -223,7 +404,9 @@ module.exports = {
   fetchSaavnSongById,
   fetchSaavnRecommendations,
   normalizeTitleKey,
+  resolveWorkingMediaUrl,
   resolveSaavnStream,
+  openBufferedOggStream,
   openSaavnBufferedStream,
   cleanTrackSearchQuery,
 };

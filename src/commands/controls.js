@@ -1,6 +1,5 @@
 const { SlashCommandBuilder, MessageFlags } = require('discord.js');
-const { QueueRepeatMode, useMainPlayer, useQueue } = require('discord-player');
-const { getVoiceConnection } = require('@discordjs/voice');
+const { QueueRepeatMode, useMainPlayer, useQueue, getVoiceConnection } = require('discord-player');
 const {
   createInfoEmbed,
   createErrorEmbed,
@@ -257,6 +256,10 @@ const seekCommand = {
       });
     }
 
+    queue.currentTrack.metadata = {
+      ...(queue.currentTrack.metadata || {}),
+      pendingSeekMs: ms,
+    };
     await queue.node.seek(ms);
     await refreshNowPlayingMessage(queue);
 

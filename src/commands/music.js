@@ -1,5 +1,4 @@
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const { VoiceConnectionStatus } = require('@discordjs/voice');
 const { useQueue, useMainPlayer } = require('discord-player');
 const { ensureVoiceChannel } = require('../utils/voiceChecks');
 const { getQueueNodeOptions } = require('../player/initPlayer');
@@ -46,14 +45,17 @@ const musicCommand = {
       actions.push(`Connected cleanly to **${voiceChannel.name}**`);
     } else {
       setActiveVc(interaction.guildId, voiceChannel.id, interaction.channelId);
-      const connStatus = queue.connection?.state?.status;
-      if (!queue.connection || connStatus === VoiceConnectionStatus.Destroyed) {
+      if (!queue.connection || queue.dispatcher?.isDestroyed()) {
         await queue.connect(voiceChannel);
         actions.push(`Restored voice connection in **${voiceChannel.name}**`);
-      } else if (connStatus !== VoiceConnectionStatus.Ready) {
+      } else if (!queue.dispatcher?.isReady()) {
         queue.dispatcher?.voiceConnection?.rejoin();
         actions.push('Refreshed Discord voice UDP socket');
       }
+    }
+
+    if (queue.dispatcher?.audioPlayer?.behaviors) {
+      queue.dispatcher.audioPlayer.behaviors.maxMissedFrames = 250;
     }
 
     // 2. If a track is active, clear heavy filters & re-buffer stream at current timestamp
@@ -64,21 +66,37 @@ const musicCommand = {
       const totalMs = currentTrack.durationMS || 0;
       const safeResumeMs = totalMs > 5000 && resumeMs >= totalMs - 2000 ? 0 : resumeMs;
 
-      // Upgrade stream source to smooth 4MB buffered 320kbps MP4 if missing
+      // Upgrade stream source to verified buffered audio stream if missing
       if (!currentTrack.metadata?.saavnStreamUrl) {
         const saavn = await resolveSaavnStream(currentTrack.title, currentTrack.author).catch(() => null);
         if (saavn?.url) {
           currentTrack.metadata = { ...(currentTrack.metadata || {}), saavnStreamUrl: saavn.url };
-          actions.push('Switched to 4MB buffered 320kbps audio stream');
+          actions.push('Switched to verified low-latency Opus audio stream');
         }
       }
 
       const activeFilters = queue.filters.ffmpeg.getFiltersEnabled();
       if (activeFilters.length > 0) {
+        currentTrack.metadata = {
+          ...(currentTrack.metadata || {}),
+          pendingSeekMs: safeResumeMs,
+        };
         await queue.filters.ffmpeg.setFilters(false);
         actions.push(`Cleared heavy audio filters (\`${activeFilters.join(', ')}\`)`);
       } else {
-        await queue.node.seek(safeResumeMs);
+        currentTrack.metadata = {
+          ...(currentTrack.metadata || {}),
+          pendingSeekMs: safeResumeMs,
+        };
+        if (safeResumeMs === queue.node.estimatedPlaybackTime) {
+          await queue.node.play(currentTrack, {
+            queue: false,
+            seek: safeResumeMs,
+            transitionMode: true,
+          });
+        } else {
+          await queue.node.seek(safeResumeMs);
+        }
         actions.push(`Flushed & re-buffered stream at \`${formatMs(safeResumeMs)}\``);
       }
 

@@ -100,13 +100,15 @@ const jtcCommand = {
         userLimit,
       });
 
+      const warnManageRoles = !botMember.permissions.has(PermissionFlagsBits.ManageRoles);
+
       const embed = new EmbedBuilder()
         .setColor(COLORS.ADDED)
         .setTitle('✅ Join-to-Create Configured')
         .setDescription(
           createdNew
-            ? `Created ${hubChannel} as your Join-to-Create hub! Anyone who joins it will get their own temporary voice channel.`
-            : `Set ${hubChannel} as your Join-to-Create hub! Anyone who joins it will get their own temporary voice channel.`
+            ? `Created ${hubChannel} as your Join-to-Create hub! Anyone who joins it gets their own temporary VC with an interactive owner control panel.`
+            : `Set ${hubChannel} as your Join-to-Create hub! Anyone who joins it gets their own temporary VC with an interactive owner control panel.`
         )
         .addFields(
           { name: '🎙️ Hub Channel', value: `${hubChannel}`, inline: true },
@@ -122,7 +124,11 @@ const jtcCommand = {
             inline: true,
           }
         )
-        .setFooter({ text: 'Temporary VCs auto-delete when everyone leaves.' })
+        .setFooter({
+          text: warnManageRoles
+            ? 'Note: Grant Manage Roles to enable Lock, Hide, Permit & Reject controls.'
+            : 'Temporary VCs include an interactive owner panel & auto-delete when empty.',
+        })
         .setTimestamp();
 
       return interaction.editReply({ embeds: [embed] });

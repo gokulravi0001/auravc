@@ -2,6 +2,35 @@ const { QueryType } = require('discord-player');
 
 const SPOTIFY_URL_REGEX = /^https?:\/\/(?:open\.spotify\.com|spotify\.link)\//i;
 const SPOTIFY_ENTITY_REGEX = /open\.spotify\.com\/(?:intl-[a-z-]+\/)?(track|album|playlist)\/([a-zA-Z0-9]+)/i;
+const YOUTUBE_URL_REGEX = /^https?:\/\/(?:(?:www|m|music)\.)?(?:youtube\.com|youtu\.be)\//i;
+
+function normalizeYouTubeUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.replace(/^(?:www|m|music)\./i, '').toLowerCase();
+    const listId = parsed.searchParams.get('list');
+    let videoId = parsed.searchParams.get('v');
+
+    if (host === 'youtu.be') {
+      videoId = parsed.pathname.split('/').filter(Boolean)[0] || videoId;
+    } else if (parsed.pathname.startsWith('/shorts/') || parsed.pathname.startsWith('/live/')) {
+      videoId = parsed.pathname.split('/').filter(Boolean)[1] || videoId;
+    }
+
+    if (videoId && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+      return listId
+        ? `https://www.youtube.com/watch?v=${videoId}&list=${encodeURIComponent(listId)}`
+        : `https://www.youtube.com/watch?v=${videoId}`;
+    }
+
+    if (listId && parsed.pathname.includes('/playlist')) {
+      return `https://www.youtube.com/playlist?list=${encodeURIComponent(listId)}`;
+    }
+  } catch {
+    // Fall back to original string if URL parsing fails
+  }
+  return rawUrl.trim();
+}
 
 /**
  * Resolves spotify.link short URLs and strips tracking parameters from open.spotify.com URLs.
@@ -74,6 +103,9 @@ async function fetchSpotifyFallbackSearch(cleanUrl) {
  */
 async function resolvePlayableInput(player, rawQuery, requestedBy) {
   const trimmed = rawQuery.trim();
+  if (YOUTUBE_URL_REGEX.test(trimmed)) {
+    return normalizeYouTubeUrl(trimmed);
+  }
   if (!SPOTIFY_URL_REGEX.test(trimmed)) {
     return trimmed;
   }

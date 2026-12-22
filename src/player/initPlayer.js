@@ -14,7 +14,12 @@ const {
   COLORS,
 } = require('../utils/embeds');
 const { createPlayerControls } = require('../utils/controls');
-const { resolveSaavnStream, openSaavnBufferedStream, cleanTrackSearchQuery } = require('../utils/saavnStream');
+const {
+  resolveWorkingMediaUrl,
+  resolveSaavnStream,
+  openBufferedOggStream,
+  cleanTrackSearchQuery,
+} = require('../utils/saavnStream');
 
 function getQueueNodeOptions(channel) {
   return {
@@ -27,6 +32,7 @@ function getQueueNodeOptions(channel) {
     selfDeaf: true,
     disableEqualizer: true,
     disableBiquad: true,
+    disableFilterer: true,
     disableCompressor: true,
     disableResampler: true,
     disableReverb: true,
@@ -34,8 +40,31 @@ function getQueueNodeOptions(channel) {
     leaveOnEmpty: false,
     leaveOnEnd: false,
     leaveOnStop: false,
-    bufferingTimeout: 20_000,
+    bufferingTimeout: 250,
   };
+}
+
+function hasQueueFilters(player, track) {
+  for (const queue of player.queues.cache.values()) {
+    if (
+      !queue.deleted &&
+      (queue.currentTrack?.id === track.id || queue.tracks.some((t) => t.id === track.id))
+    ) {
+      return queue.filters.ffmpeg.args.length > 0;
+    }
+  }
+  return false;
+}
+
+function consumePendingSeekSec(track, filtersActive) {
+  const seekMs = track.metadata?.pendingSeekMs || 0;
+  if (track.metadata && 'pendingSeekMs' in track.metadata) {
+    delete track.metadata.pendingSeekMs;
+  }
+  if (!filtersActive && seekMs > 0) {
+    track.metadata = { ...(track.metadata || {}), appliedSeekMs: seekMs };
+  }
+  return seekMs / 1000;
 }
 
 /**
@@ -101,17 +130,60 @@ async function initPlayer(client) {
   // falling back to SoundCloud / YouTube bridge only when not in catalog.
   const saavnExtractor = player.extractors.store.get(SaavnExtractor.identifier);
   const spExtractor = player.extractors.store.get(SpotifyExtractor.identifier);
+  const ytExtractor = player.extractors.store.get(YoutubeExtractor.identifier);
+  const scExtractor = player.extractors.store.get(SoundCloudExtractor.identifier);
+
+  async function resolveStreamViaUrl(url, track, filtersActive, seekSec) {
+    if (filtersActive) return url;
+    return await openBufferedOggStream(url, { seekSec });
+  }
+
+  // Wrap SoundCloud direct streams into buffered Ogg/Opus when filters are off
+  if (scExtractor && typeof scExtractor.stream === 'function') {
+    const originalScStream = scExtractor.stream.bind(scExtractor);
+    scExtractor.stream = async (info) => {
+      const filtersActive = hasQueueFilters(player, info);
+      const seekSec = consumePendingSeekSec(info, filtersActive);
+      const scResult = await originalScStream(info);
+      if (filtersActive) return scResult;
+      try {
+        return await openBufferedOggStream(scResult, { seekSec });
+      } catch (err) {
+        if (info.metadata) delete info.metadata.appliedSeekMs;
+        throw err;
+      }
+    };
+  }
+
   if (spExtractor) {
     spExtractor._stream = async (_url, info) => {
+      const filtersActive = hasQueueFilters(player, info);
+      const seekSec = consumePendingSeekSec(info, filtersActive);
+
       if (info.metadata?.saavnStreamUrl) {
-        return await openSaavnBufferedStream(info.metadata.saavnStreamUrl);
+        const working = await resolveWorkingMediaUrl(info.metadata.saavnStreamUrl);
+        if (working) {
+          info.metadata.saavnStreamUrl = working;
+          try {
+            return await resolveStreamViaUrl(working, info, filtersActive, seekSec);
+          } catch (err) {
+            console.warn(`[SpotifyCachedStreamFallback] "${info.title}": ${err.message}`);
+          }
+        }
       }
+
       const saavn = await resolveSaavnStream(info.title, info.author);
       if (saavn?.url) {
         info.metadata = { ...(info.metadata || {}), saavnStreamUrl: saavn.url };
         console.log(`[Spotify->Studio] "${info.title}" -> "${saavn.title}" (${saavn.durationSec}s)`);
-        return await openSaavnBufferedStream(saavn.url);
+        try {
+          return await resolveStreamViaUrl(saavn.url, info, filtersActive, seekSec);
+        } catch (err) {
+          console.warn(`[SpotifyStudioFallback] "${info.title}": ${err.message}`);
+        }
       }
+
+      if (info.metadata) delete info.metadata.appliedSeekMs;
       const bridged = await spExtractor.context.requestBridge(info, spExtractor).catch(() => null);
       if (bridged?.result) return bridged.result;
       throw new Error(`Could not stream Spotify track "${info.title}"`);
@@ -123,9 +195,7 @@ async function initPlayer(client) {
     }
   }
 
-  // Wrap YoutubeExtractor stream extraction with a fast 5s timeout + buffered JioSaavn/SoundCloud fallback.
-  const ytExtractor = player.extractors.store.get(YoutubeExtractor.identifier);
-  const scExtractor = player.extractors.store.get(SoundCloudExtractor.identifier);
+  // Wrap YoutubeExtractor stream extraction with timeout + buffered Ogg/Opus + JioSaavn/SoundCloud fallback.
   if (ytExtractor && saavnExtractor) {
     const originalYtRelated = ytExtractor.getRelatedTracks.bind(ytExtractor);
     ytExtractor.getRelatedTracks = async (track, history) => {
@@ -137,26 +207,48 @@ async function initPlayer(client) {
   if (ytExtractor && typeof ytExtractor._stream === 'function') {
     const originalStream = ytExtractor._stream.bind(ytExtractor);
     ytExtractor._stream = async (info) => {
+      const filtersActive = hasQueueFilters(player, info);
+      const seekSec = consumePendingSeekSec(info, filtersActive);
+
       if (info.metadata?.saavnStreamUrl) {
-        return await openSaavnBufferedStream(info.metadata.saavnStreamUrl);
+        const working = await resolveWorkingMediaUrl(info.metadata.saavnStreamUrl);
+        if (working) {
+          info.metadata.saavnStreamUrl = working;
+          try {
+            return await resolveStreamViaUrl(working, info, filtersActive, seekSec);
+          } catch (err) {
+            console.warn(`[YouTubeCachedSaavnFallback] "${info.title}": ${err.message}`);
+          }
+        }
       }
+
       try {
         const ytStream = await Promise.race([
           originalStream(info),
           new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('YouTube stream extraction timed out (5s)')), 5_000)
+            setTimeout(() => reject(new Error('YouTube stream extraction timed out (7s)')), 7_000)
           ),
         ]);
-        if (ytStream) return ytStream;
+        if (ytStream) {
+          if (filtersActive) return ytStream;
+          return await openBufferedOggStream(ytStream, { seekSec });
+        }
       } catch (ytErr) {
         console.warn(`[YouTubeStreamFallback] "${info.title}": ${ytErr.message}`);
       }
 
       const saavn = await resolveSaavnStream(info.title, info.author);
       if (saavn?.url) {
-        console.log(`[StreamFallback] JioSaavn 320kbps buffered "${saavn.title}" (${saavn.durationSec}s)`);
-        return await openSaavnBufferedStream(saavn.url);
+        console.log(`[StreamFallback] JioSaavn buffered "${saavn.title}" (${saavn.durationSec}s)`);
+        info.metadata = { ...(info.metadata || {}), saavnStreamUrl: saavn.url };
+        try {
+          return await resolveStreamViaUrl(saavn.url, info, filtersActive, seekSec);
+        } catch (err) {
+          console.warn(`[SaavnFallbackError] "${info.title}": ${err.message}`);
+        }
       }
+
+      if (info.metadata) delete info.metadata.appliedSeekMs;
 
       if (scExtractor) {
         const query = cleanTrackSearchQuery(info.title, info.author);
@@ -170,8 +262,20 @@ async function initPlayer(client) {
           const scTrack =
             scRes?.tracks?.find((t) => t.durationMS > 35_000) || scRes?.tracks?.[0];
           if (scTrack) {
+            if (seekSec > 0 && !filtersActive) {
+              scTrack.metadata = {
+                ...(scTrack.metadata || {}),
+                pendingSeekMs: Math.round(seekSec * 1000),
+              };
+            }
             const scStream = await scExtractor.stream(scTrack).catch(() => null);
             if (scStream) {
+              if (seekSec > 0 && !filtersActive) {
+                info.metadata = {
+                  ...(info.metadata || {}),
+                  appliedSeekMs: Math.round(seekSec * 1000),
+                };
+              }
               console.log(`[StreamFallback] SoundCloud matched "${scTrack.title}" (${scTrack.duration})`);
               return scStream;
             }
@@ -182,6 +286,23 @@ async function initPlayer(client) {
       throw new Error('Could not extract audio stream from YouTube, JioSaavn, or SoundCloud');
     };
   }
+
+  player.events.on('connection', (queue) => {
+    if (queue.dispatcher?.audioPlayer?.behaviors) {
+      // Allow up to 5 seconds (250 x 20ms) of network/CPU jitter before cutting off playback
+      queue.dispatcher.audioPlayer.behaviors.maxMissedFrames = 250;
+    }
+  });
+
+  player.events.on('willPlayTrack', (queue, track, trackStreamConfig, done) => {
+    if (track.metadata?.appliedSeekMs != null) {
+      if (!queue.filters.ffmpeg.args.length && trackStreamConfig?.playerConfig) {
+        trackStreamConfig.playerConfig.seek = 0;
+      }
+      delete track.metadata.appliedSeekMs;
+    }
+    done();
+  });
 
   player.events.on('playerStart', async (queue, track) => {
     console.log(

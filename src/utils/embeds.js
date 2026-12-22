@@ -170,7 +170,7 @@ function createCommandsEmbed() {
         value: [
           '`/jtc set` • `/jtc status` • `/jtc disable` • `/setpfp` • `/autofix`',
           '`/vc move` • `/vc disconnect` • `/vc flight` • `/flight`',
-          '`/vc ban` • `/vc unban` • `/vc timeout`',
+          '`/vc ban` • `/vc unban` • `/vc timeout` • `/vc status`',
         ].join('\n'),
       }
     )

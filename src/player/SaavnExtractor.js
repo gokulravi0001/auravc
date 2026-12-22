@@ -4,10 +4,23 @@ const {
   fetchSaavnSongById,
   fetchSaavnRecommendations,
   normalizeTitleKey,
+  resolveWorkingMediaUrl,
   resolveSaavnStream,
   openSaavnBufferedStream,
   cleanTrackSearchQuery,
 } = require('../utils/saavnStream');
+
+function hasActiveFfmpegFilters(player, track) {
+  for (const queue of player.queues.cache.values()) {
+    if (
+      !queue.deleted &&
+      (queue.currentTrack?.id === track.id || queue.tracks.some((t) => t.id === track.id))
+    ) {
+      return queue.filters.ffmpeg.args.length > 0;
+    }
+  }
+  return false;
+}
 
 const SAAVN_URL_REGEX = /^https?:\/\/(?:www\.)?jiosaavn\.com\/song\/([^/?#]+)\/([a-zA-Z0-9_-]+)/i;
 const SAAVN_ID_PREFIX = /^saavn:([a-zA-Z0-9_-]+)$/i;
@@ -102,14 +115,39 @@ class SaavnExtractor extends BaseExtractor {
   }
 
   async stream(info) {
+    const filtersActive = hasActiveFfmpegFilters(this.context.player, info);
+    const pendingSeekMs = info.metadata?.pendingSeekMs || 0;
+    if (info.metadata && 'pendingSeekMs' in info.metadata) {
+      delete info.metadata.pendingSeekMs;
+    }
+
     const directUrl = info.metadata?.saavnStreamUrl;
     if (directUrl) {
-      return await openSaavnBufferedStream(directUrl);
+      const workingUrl = await resolveWorkingMediaUrl(directUrl);
+      if (workingUrl) {
+        info.metadata.saavnStreamUrl = workingUrl;
+        if (filtersActive) return workingUrl;
+        try {
+          if (pendingSeekMs > 0) info.metadata.appliedSeekMs = pendingSeekMs;
+          return await openSaavnBufferedStream(workingUrl, { seekSec: pendingSeekMs / 1000 });
+        } catch (err) {
+          delete info.metadata.appliedSeekMs;
+          console.warn(`[SaavnDirectFailed] "${info.title}": ${err.message}`);
+        }
+      }
     }
 
     const resolved = await resolveSaavnStream(info.title, info.author);
     if (resolved?.url) {
-      return await openSaavnBufferedStream(resolved.url);
+      info.metadata = { ...(info.metadata || {}), saavnStreamUrl: resolved.url };
+      if (filtersActive) return resolved.url;
+      if (pendingSeekMs > 0) info.metadata.appliedSeekMs = pendingSeekMs;
+      try {
+        return await openSaavnBufferedStream(resolved.url, { seekSec: pendingSeekMs / 1000 });
+      } catch (err) {
+        delete info.metadata.appliedSeekMs;
+        throw err;
+      }
     }
 
     throw new Error(`Could not stream "${info.title}" from studio catalog`);

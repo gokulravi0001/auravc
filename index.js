@@ -20,7 +20,13 @@ const { allCommands, syncGuildCommands } = require('./src/commands');
 const { initPlayer, getQueueNodeOptions } = require('./src/player/initPlayer');
 const { handleMusicButton } = require('./src/player/handleButtons');
 const { handleVcChatMessage } = require('./src/player/handleVcChatLinks');
-const { handleVoiceStateUpdate } = require('./src/jtc/handleJtc');
+const {
+  handleVoiceStateUpdate,
+  recoverGuildJtcConfig,
+  cleanupOrphanTempChannels,
+} = require('./src/jtc/handleJtc');
+const { handleJtcInteraction } = require('./src/jtc/jtcControls');
+const { removeTempChannel } = require('./src/utils/jtcStore');
 const { createErrorEmbed } = require('./src/utils/embeds');
 const { disableMessageButtons } = require('./src/utils/voiceChecks');
 const {
@@ -29,7 +35,13 @@ const {
   setActiveVc,
   removeActiveVc,
 } = require('./src/utils/vcStore');
-const { isVcBanned } = require('./src/utils/vcModStore');
+const {
+  isVcBanned,
+  getVcStatus,
+  removeVcStatus,
+  restoreVcStatusIfSaved,
+  restoreAllVcStatuses,
+} = require('./src/utils/vcModStore');
 
 const {
   DISCORD_TOKEN,
@@ -97,6 +109,21 @@ async function registerSlashCommands(readyClient) {
 
 let activePlayer = null;
 const reconnectingGuilds = new Set();
+const statusRestoreTimers = new Map();
+
+function scheduleVcStatusRestore(guildId, channelId, delayMs = 1500) {
+  if (!guildId || !channelId || !getVcStatus(guildId, channelId)) return;
+
+  const existing = statusRestoreTimers.get(channelId);
+  if (existing) clearTimeout(existing);
+
+  const timer = setTimeout(() => {
+    statusRestoreTimers.delete(channelId);
+    restoreVcStatusIfSaved(client, guildId, channelId).catch(() => {});
+  }, delayMs);
+  timer.unref();
+  statusRestoreTimers.set(channelId, timer);
+}
 
 async function rejoinSavedVc(guildId) {
   if (!activePlayer || reconnectingGuilds.has(guildId)) return;
@@ -145,6 +172,18 @@ client.once(Events.ClientReady, async (readyClient) => {
     for (const guildId of Object.keys(getAllActiveVcs())) {
       await rejoinSavedVc(guildId);
     }
+
+    // Recover JTC hubs (survives ephemeral disk wipes) and clean up empty temp VCs
+    for (const guild of readyClient.guilds.cache.values()) {
+      recoverGuildJtcConfig(guild);
+    }
+    await cleanupOrphanTempChannels(readyClient);
+
+    // Re-apply all permanent VC statuses on startup and periodically (Discord auto-clears them over time)
+    await restoreAllVcStatuses(readyClient);
+    setInterval(() => {
+      restoreAllVcStatuses(readyClient).catch(() => {});
+    }, 30 * 60_000).unref();
   } catch (err) {
     console.error('Initialization error:', err);
   }
@@ -174,7 +213,18 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
 
     if (interaction.isButton()) {
-      await handleMusicButton(interaction);
+      if (interaction.customId?.startsWith('jtc_')) {
+        await handleJtcInteraction(interaction);
+      } else {
+        await handleMusicButton(interaction);
+      }
+      return;
+    }
+
+    if (interaction.isUserSelectMenu() || interaction.isModalSubmit()) {
+      if (interaction.customId?.startsWith('jtc_')) {
+        await handleJtcInteraction(interaction);
+      }
       return;
     }
 
@@ -226,8 +276,23 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
     }
 
     await handleVoiceStateUpdate(oldState, newState);
+
+    // Keep permanent VC statuses intact (Discord clears VC statuses when a channel empties)
+    if (oldState.channelId && oldState.channelId !== newState.channelId) {
+      scheduleVcStatusRestore(oldState.guild.id, oldState.channelId);
+    }
+    if (newState.channelId && newState.channelId !== oldState.channelId) {
+      scheduleVcStatusRestore(newState.guild.id, newState.channelId);
+    }
   } catch (err) {
     console.error('[VoiceStateUpdate Error]', err);
+  }
+});
+
+client.on(Events.ChannelDelete, (channel) => {
+  if (channel?.guildId && channel?.id) {
+    removeVcStatus(channel.guildId, channel.id);
+    removeTempChannel(channel.id);
   }
 });
 

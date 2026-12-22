@@ -9,10 +9,12 @@ const { useMainPlayer, useQueue, QueryType } = require('discord-player');
 const { YoutubeExtractor } = require('discord-player-youtubei');
 const { SpotifyExtractor, SoundCloudExtractor } = require('@discord-player/extractor');
 const { SaavnExtractor } = require('../player/SaavnExtractor');
-const { searchSaavnTracks } = require('../utils/saavnStream');
+const { searchSaavnTracks, resolveWorkingMediaUrl } = require('../utils/saavnStream');
 const { fetchSpotifyFallbackSearch } = require('../utils/resolveQuery');
 const { getActiveVc, setActiveVc, removeActiveVc } = require('../utils/vcStore');
 const { getGuildJtc, removeGuildJtc, removeTempChannel } = require('../utils/jtcStore');
+const { recoverGuildJtcConfig } = require('../jtc/handleJtc');
+const { restoreAllVcStatuses, getAllVcStatuses } = require('../utils/vcModStore');
 const { getQueueNodeOptions, cleanupNowPlayingMessage } = require('../player/initPlayer');
 const { createNowPlayingEmbed, COLORS } = require('../utils/embeds');
 const { createPlayerControls } = require('../utils/controls');
@@ -23,6 +25,7 @@ const REQUIRED_PERMS = [
   { flag: PermissionFlagsBits.SendMessages, name: 'Send Messages' },
   { flag: PermissionFlagsBits.EmbedLinks, name: 'Embed Links' },
   { flag: PermissionFlagsBits.ManageChannels, name: 'Manage Channels' },
+  { flag: PermissionFlagsBits.ManageRoles, name: 'Manage Roles' },
   { flag: PermissionFlagsBits.MoveMembers, name: 'Move Members' },
 ];
 
@@ -130,11 +133,8 @@ const autofixCommand = {
       (async () => {
         const tracks = await searchSaavnTracks('shape of you', 1);
         if (!tracks[0]?.streamUrl) return false;
-        const head = await fetch(tracks[0].streamUrl, {
-          method: 'HEAD',
-          signal: AbortSignal.timeout(4000),
-        });
-        return head.ok;
+        const working = await resolveWorkingMediaUrl(tracks[0].streamUrl);
+        return Boolean(working);
       })(),
       fetchSpotifyFallbackSearch('https://open.spotify.com/track/3FwKEtdHjAtN7YjR1uFECz'),
       player.search('https://www.youtube.com/watch?v=dQw4w9WgXcQ', {
@@ -187,9 +187,17 @@ const autofixCommand = {
         fixes.push('Set bot voice state to deafened');
       }
 
-      // Repair missing or misrouted Now Playing embed channel
+      // Repair missing or misrouted Now Playing embed channel & anti-stutter threshold
       const activeQueue = useQueue(guild.id);
       if (activeQueue && !activeQueue.deleted) {
+        if (
+          activeQueue.dispatcher?.audioPlayer?.behaviors &&
+          activeQueue.dispatcher.audioPlayer.behaviors.maxMissedFrames < 250
+        ) {
+          activeQueue.dispatcher.audioPlayer.behaviors.maxMissedFrames = 250;
+          fixes.push('Boosted anti-stutter audio jitter buffer (5s tolerance)');
+        }
+
         const boundId = activeQueue.metadata?.channel?.id;
         if (boundId !== interaction.channelId) {
           activeQueue.metadata = {
@@ -227,9 +235,15 @@ const autofixCommand = {
       checks.push(`⚠️ **24/7 VC & Queue**: \`${err.message?.slice(0, 100)}\``);
     }
 
-    // 6. Audit & Clean JTC Config
+    // 6. Audit, Recover & Clean JTC Config
     try {
-      const jtc = getGuildJtc(guild.id);
+      let jtc = getGuildJtc(guild.id);
+      if (!jtc) {
+        jtc = recoverGuildJtcConfig(guild);
+        if (jtc) {
+          fixes.push(`Recovered Join-to-Create hub **<#${jtc.channelId}>**`);
+        }
+      }
       if (jtc) {
         const hub = guild.channels.cache.get(jtc.channelId);
         if (!hub) {
@@ -260,6 +274,19 @@ const autofixCommand = {
       }
     } catch (err) {
       checks.push(`⚠️ **Join-to-Create**: \`${err.message?.slice(0, 100)}\``);
+    }
+
+    // 6b. Restore any permanent VC statuses
+    try {
+      const savedStatuses = getAllVcStatuses()[guild.id] || {};
+      const statusCount = Object.keys(savedStatuses).length;
+      if (statusCount > 0) {
+        await restoreAllVcStatuses(client);
+        fixes.push(`Re-applied **${statusCount}** permanent VC status lock(s)`);
+        checks.push(`✅ **Permanent VC Status**: ${statusCount} channel lock(s) verified`);
+      }
+    } catch (err) {
+      checks.push(`⚠️ **Permanent VC Status**: \`${err.message?.slice(0, 100)}\``);
     }
 
     // 7. Bot & Channel Permissions Audit (including EmbedLinks in this channel)

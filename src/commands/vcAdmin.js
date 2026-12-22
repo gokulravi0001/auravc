@@ -5,7 +5,13 @@ const {
   MessageFlags,
 } = require('discord.js');
 const { createInfoEmbed, createErrorEmbed, COLORS } = require('../utils/embeds');
-const { addVcBan, removeVcBan } = require('../utils/vcModStore');
+const {
+  addVcBan,
+  removeVcBan,
+  setVcStatus,
+  removeVcStatus,
+  applyVcStatus,
+} = require('../utils/vcModStore');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -140,6 +146,28 @@ const vcCommand = {
         )
         .addStringOption((opt) =>
           opt.setName('reason').setDescription('Reason for timeout').setMaxLength(200)
+        )
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName('status')
+        .setDescription('Permanently set (or clear) a voice channel status with text or emojis')
+        .addStringOption((opt) =>
+          opt
+            .setName('text')
+            .setDescription('Status text, Unicode emojis, or custom/animated emojis (<a:name:id>)')
+            .setMaxLength(500)
+        )
+        .addChannelOption((opt) =>
+          opt
+            .setName('channel')
+            .setDescription('Voice channel to update (defaults to your current VC)')
+            .addChannelTypes(ChannelType.GuildVoice)
+        )
+        .addBooleanOption((opt) =>
+          opt
+            .setName('clear')
+            .setDescription('Set True to clear and remove the permanent VC status')
         )
     ),
 
@@ -482,6 +510,98 @@ const vcCommand = {
           ),
         ],
       });
+    }
+
+    if (sub === 'status') {
+      if (
+        !interaction.memberPermissions?.has(PermissionFlagsBits.SetVoiceChannelStatus) &&
+        !interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels)
+      ) {
+        return interaction.reply({
+          embeds: [
+            createErrorEmbed(
+              'You need **Set Voice Channel Status** or **Manage Channels** permission to set VC status.'
+            ),
+          ],
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+
+      const targetVc = interaction.options.getChannel('channel') || member?.voice?.channel;
+      if (!targetVc || targetVc.type !== ChannelType.GuildVoice) {
+        return interaction.reply({
+          embeds: [createErrorEmbed('Join a voice channel or select a **`channel`** first.')],
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+
+      const vcPerms = targetVc.permissionsFor(botMember);
+      if (!vcPerms?.has(PermissionFlagsBits.SetVoiceChannelStatus)) {
+        return interaction.reply({
+          embeds: [
+            createErrorEmbed(
+              `I am missing the **Set Voice Channel Status** permission in <#${targetVc.id}>.`
+            ),
+          ],
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+
+      const clear = interaction.options.getBoolean('clear') || false;
+      const rawText = interaction.options.getString('text');
+      const cleanText = rawText ? rawText.trim() : '';
+
+      if (!clear && !cleanText) {
+        return interaction.reply({
+          embeds: [
+            createErrorEmbed(
+              'Provide **`text`** (text, Unicode emojis, or `<a:name:id>` animated emojis), or set **`clear: True`** to remove the permanent status.'
+            ),
+          ],
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+
+      await interaction.deferReply();
+
+      try {
+        if (clear) {
+          await applyVcStatus(interaction.client, targetVc.id, '');
+          const removed = removeVcStatus(guild.id, targetVc.id);
+          return interaction.editReply({
+            embeds: [
+              createInfoEmbed(
+                '🧹 VC Status Cleared',
+                removed
+                  ? `Cleared VC status and removed the permanent lock for <#${targetVc.id}>.`
+                  : `Cleared VC status for <#${targetVc.id}>.`,
+                COLORS.INFO
+              ),
+            ],
+          });
+        }
+
+        await applyVcStatus(interaction.client, targetVc.id, cleanText);
+        setVcStatus(guild.id, targetVc.id, cleanText, interaction.user.id);
+
+        return interaction.editReply({
+          embeds: [
+            createInfoEmbed(
+              '📌 Permanent VC Status Set',
+              `Set permanent status on <#${targetVc.id}>:\n\n${cleanText}\n\n*Automatically restored if Discord clears it or when the VC empties / bot restarts. Use \`/vc status clear:True\` to remove.*`,
+              COLORS.ADDED
+            ),
+          ],
+        });
+      } catch (err) {
+        return interaction.editReply({
+          embeds: [
+            createErrorEmbed(
+              `Failed to update VC status for <#${targetVc.id}>: ${err.message}`
+            ),
+          ],
+        });
+      }
     }
   },
 };
